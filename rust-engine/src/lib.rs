@@ -335,49 +335,60 @@ pub extern "C" fn step_player_physics(
         }
         let is_boosting = boost_timer > 0.0;
 
-        // Smooth arcade acceleration & braking
+        let prev_speed_kmh = speed_kmh;
+
+        // Smooth arcade acceleration & braking (preserving anti-grav boost feel)
         let target_max = if is_boosting { max_boost_kmh } else { max_base_kmh };
         let pitch_target: f32;
         if is_boosting {
             speed_kmh += (target_max - speed_kmh) * (1.0 - (-5.0 * dt).exp());
-            pitch_target = 0.075;
+            pitch_target = 0.068;
         } else if accel > 0.5 {
-            let accel_rate = 220.0 * (1.0 - 0.25 * (speed_kmh / max_base_kmh));
+            let accel_rate = 225.0 * (1.0 - 0.28 * (speed_kmh / max_base_kmh));
             speed_kmh = (speed_kmh + accel_rate * dt).min(target_max);
-            pitch_target = 0.035;
+            pitch_target = 0.032;
         } else if brake > 0.5 {
             speed_kmh = (speed_kmh - 480.0 * dt).max(0.0);
-            pitch_target = -0.07;
+            pitch_target = -0.068;
         } else {
-            speed_kmh = (speed_kmh - 85.0 * dt).max(0.0);
+            speed_kmh = (speed_kmh - 82.0 * dt).max(0.0);
             pitch_target = 0.0;
         }
         if !is_boosting && speed_kmh > max_base_kmh {
             speed_kmh -= 155.0 * dt;
         }
 
-        // Responsive, balanced arcade steering (crisp enough for hairpins, smooth on light taps)
-        let steer_resp = if steer.abs() > 0.01 { 8.2 } else { 7.5 };
-        steer_smooth += (steer - steer_smooth) * (1.0 - (-steer_resp * dt).exp());
-        // Mild progressive curve: clean micro-adjustments on taps, strong turn-in when held
-        let steer_shaped = steer_smooth * (0.62 + 0.38 * steer_smooth.abs());
+        // --- CAMIÓN-DE-NIEVE INSPIRED BICYCLE + LATERAL-GRIP DRIFT PHYSICS ---
+        // Persisted local sideways drift velocity (lat_slip) in PLAYER_STATE[14]
+        let mut lat_slip = PLAYER_STATE[14];
+        let fwd_spd = speed_kmh * kmh_to_units;
+        let max_fwd_base = max_base_kmh * kmh_to_units;
 
-        // --- FLUID DRIFT-LOCK WITH 3-TIER TURBO ---
-        let can_drift = drift_held != 0 && speed_kmh > 175.0;
+        // 1) Speed-sensitive steering wheel (agile in slow corners, rock-solid at top speed!)
+        let max_steer = 0.56 * (1.0 - (fwd_spd / (max_fwd_base * 1.12)).min(0.55));
+        let steer_target = steer * max_steer;
+        steer_smooth += (steer_target - steer_smooth) * (dt * 7.5).min(1.0);
+
+        // 2) Handbrake / Drift-Lock with 3-tier turbo charge
+        let can_drift = drift_held != 0 && speed_kmh > 155.0;
         if can_drift {
             if drift_dir.abs() < 0.5 {
                 if steer.abs() > 0.1 {
                     drift_dir = if steer > 0.0 { 1.0 } else { -1.0 };
                     events |= 128;
-                } else if car_angle.abs() > 0.10 {
-                    drift_dir = if car_angle > 0.0 { 1.0 } else { -1.0 };
+                } else if lat_slip.abs() > 2.5 {
+                    drift_dir = if lat_slip > 0.0 { -1.0 } else { 1.0 };
                     events |= 128;
                 }
             }
-            if drift_dir.abs() > 0.5 {
-                let into_drift = if (steer * drift_dir) > 0.1 { 1.35 } else { 0.85 };
-                drift_charge += dt * into_drift;
+            if drift_dir.abs() > 0.5 || lat_slip.abs() > 3.0 {
+                let charge_rate = if lat_slip.abs() > 4.0 { 1.35 } else { 0.9 };
+                drift_charge += dt * charge_rate;
                 boost_meter = (boost_meter + 18.0 * dt).min(100.0);
+            }
+            // Subtle handbrake speed scrub (just like Camión-de-Nieve: helps tuck the nose into tight corners!)
+            if !is_boosting {
+                speed_kmh = (speed_kmh - 48.0 * dt).max(120.0);
             }
         } else {
             if drift_dir.abs() > 0.5 {
@@ -398,7 +409,7 @@ pub extern "C" fn step_player_physics(
             drift_dir = 0.0;
             drift_charge = 0.0;
         }
-        let is_drifting = drift_dir.abs() > 0.5;
+        let is_drifting = can_drift && (drift_dir.abs() > 0.5 || lat_slip.abs() > 3.0);
         let drift_tier: f32 = if !is_drifting {
             0.0
         } else if drift_charge >= 1.65 {
@@ -411,61 +422,79 @@ pub extern "C" fn step_player_physics(
             0.0
         };
 
-        // Track curvature ahead: as road curves right (turn_rate > 0), car's relative heading naturally points left!
+        // 3) Current velocity vector (vt, vb) in the track's local (Tangent, Binormal) plane
+        let fx0 = car_angle.cos();
+        let fb0 = car_angle.sin();
+        let sx0 = -fb0;
+        let sb0 = fx0;
+        let mut vt = fx0 * fwd_spd + sx0 * lat_slip;
+        let mut vb = fb0 * fwd_spd + sb0 * lat_slip;
+
+        // 4) Road curvature rotates the track frame under our real momentum
         let cur = sample_frame_internal(t);
         let ahead = sample_frame_internal(t + 12.0 / track_length);
         let turn_rate = (ahead[3] * cur[9] + ahead[4] * cur[10] + ahead[5] * cur[11]) / 12.0;
+        let d_road = turn_rate * vt.max(0.0) * 0.52 * dt;
+        let cr = (-d_road).cos();
+        let sr = (-d_road).sin();
+        let vt_r = vt * cr - vb * sr;
+        let vb_r = vt * sr + vb * cr;
+        vt = vt_r;
+        vb = vb_r;
+        car_angle -= d_road;
 
-        let world_speed = speed_kmh * kmh_to_units;
-        let speed_factor = (speed_kmh / 165.0).clamp(0.22, 1.0);
-
-        // --- BALANCED ARCADE STEERING (RESPONSIVE CORNERING + SMOOTH CONTROL) ---
-        let turn_authority = if is_drifting { 1.58 } else { 1.18 };
-        let max_angle = if is_drifting { 0.56 } else { 0.42 };
-
-        car_angle += steer_shaped * turn_authority * speed_factor * dt;
-
-        // If drifting, maintain a smooth base drift carve that you can tighten or widen with steer
-        if is_drifting {
-            let drift_bias = drift_dir * 0.25;
-            car_angle += (drift_bias - car_angle) * (1.0 - (-1.6 * dt).exp());
-        } else if steer.abs() < 0.05 {
-            // Smooth aerodynamic straightening (1.25/s) — never snaps to center of track!
-            car_angle *= (-1.25 * dt).exp();
+        // 5) Bicycle-model yaw rate (exact Camión-de-Nieve feel: yaw = fwd * tan(steer) / WB, 1.45x on drift!)
+        const WB: f32 = 12.0;
+        let mut yaw = (fwd_spd * steer_smooth.tan()) / WB;
+        if can_drift && fwd_spd > 10.0 {
+            yaw *= 1.45;
         }
+        car_angle += yaw * dt;
+        // Clamp heading so you can pull off wide dramatic drifts without ever spinning 180° backwards
+        car_angle = car_angle.clamp(-0.88, 0.88);
 
-        // Fair road curvature push (0.48) so corners feel exciting without flinging you off the edge
-        car_angle -= turn_rate * world_speed * 0.48 * dt;
-        car_angle = car_angle.clamp(-max_angle, max_angle);
+        // 6) Decompose momentum onto NEW car heading & apply real lateral grip decay!
+        let fx1 = car_angle.cos();
+        let fb1 = car_angle.sin();
+        let sx1 = -fb1;
+        let sb1 = fx1;
+        let new_fwd = (vt * fx1 + vb * fb1).max(0.0);
+        let mut new_lat = vt * sx1 + vb * sb1;
 
-        // True forward-vector projection onto track (lateral = sin(angle) * speed, forward = cos(angle) * speed)
-        let mut lat_vel = car_angle.sin() * world_speed;
-        let fwd_vel = car_angle.cos() * world_speed;
+        // Lateral grip: 0.895 normal (crisp controlled slide), 0.955 handbrake drift (silky long slide!)
+        let grip: f32 = if can_drift { 0.955 } else { 0.895 };
+        new_lat *= grip.powf(dt * 60.0);
+        // Keep forward speed synced with throttle/boost (don't stall out mid-drift)
+        let blended_fwd = fwd_spd * 0.65 + new_fwd * 0.35;
+
+        // 7) Reconstruct world track-plane velocity (out_vt, out_vb)
+        let out_vt = (fx1 * blended_fwd + sx1 * new_lat).max(0.0);
+        let mut out_vb = fb1 * blended_fwd + sb1 * new_lat;
 
         // Anti-Gravity Magnetic Edge Cushion on open-edge sections:
         // Softly resists outward drift near the lip so you can recover instead of falling by accident!
-        if has_barrier == 0 && lateral.abs() > half_width - 2.0 {
+        if has_barrier == 0 && lateral.abs() > half_width - 2.2 {
             let edge_sign = if lateral >= 0.0 { 1.0 } else { -1.0 };
-            let moving_outward = (lat_vel >= 0.0) == (edge_sign >= 0.0);
+            let moving_outward = (out_vb >= 0.0) == (edge_sign >= 0.0);
             if moving_outward {
-                // Soft magnetic drag slows outward slide near the edge
-                lat_vel *= 0.58;
+                out_vb *= 0.55;
+                new_lat *= 0.75;
                 car_angle -= edge_sign * 0.55 * dt;
             }
-            // Extra recovery grip if player is actively steering back toward the track
             if (steer * edge_sign) < -0.1 {
-                car_angle -= edge_sign * 0.65 * dt;
+                car_angle -= edge_sign * 0.70 * dt;
             }
         }
 
-        lateral += lat_vel * dt;
+        lateral += out_vb * dt;
+        lat_slip = new_lat.clamp(-42.0, 42.0);
 
         // Barrier collision vs forgiving open-edge drop-off (hover-wing overhang = +1.85 units)
         let wall_sign = if lateral >= 0.0 { 1.0 } else { -1.0 };
         if has_barrier != 0 {
             if lateral.abs() >= margin {
-                let impact_vel = if (lat_vel >= 0.0) == (wall_sign >= 0.0) {
-                    lat_vel.abs()
+                let impact_vel = if (out_vb >= 0.0) == (wall_sign >= 0.0) {
+                    out_vb.abs()
                 } else {
                     0.0
                 };
@@ -474,8 +503,8 @@ pub extern "C" fn step_player_physics(
                     let loss = (0.84 - impact_vel * 0.011).max(0.64);
                     speed_kmh = (speed_kmh * loss).max(95.0);
                     boost_timer *= 0.2;
-                    // Smooth deflection off the rail
-                    car_angle = -wall_sign * (car_angle.abs() * 0.40).clamp(0.06, 0.16);
+                    car_angle = -wall_sign * (car_angle.abs() * 0.38).clamp(0.06, 0.16);
+                    lat_slip *= -0.35;
                     drift_dir = 0.0;
                     drift_charge = 0.0;
                     events |= 1;
@@ -483,27 +512,30 @@ pub extern "C" fn step_player_physics(
                     if (car_angle >= 0.0) == (wall_sign >= 0.0) {
                         car_angle *= 0.45;
                     }
-                    speed_kmh = (speed_kmh - 240.0 * dt).max(100.0);
+                    lat_slip *= 0.5;
+                    speed_kmh = (speed_kmh - 220.0 * dt).max(100.0);
                     events |= 2;
                 }
             }
         } else if lateral.abs() > half_width + 1.85 {
             drift_dir = 0.0;
             drift_charge = 0.0;
+            lat_slip = 0.0;
             events |= 4;
         }
 
-        // Visual orientation matches the actual car_angle so nose points EXACTLY where you're driving!
-        let extra_drift_yaw = if is_drifting { -drift_dir * 0.22 } else { 0.0 };
-        let t_yaw = -car_angle * 1.15 + extra_drift_yaw;
-        let t_roll = -steer_smooth * (if is_drifting { 0.30 } else { 0.22 }) - car_angle * 0.20;
+        // Visual orientation: nose points along true car_angle + subtle spring-like body roll from yaw & lateral slip!
+        let acc = (speed_kmh - prev_speed_kmh) / dt.max(0.001);
+        let t_yaw = -car_angle;
+        let t_roll = (-yaw * fwd_spd * 0.0038 + lat_slip * 0.0065).clamp(-0.24, 0.24);
+        let t_pitch = (pitch_target + acc * 0.00008).clamp(-0.09, 0.09);
 
         v_roll += (t_roll - v_roll) * (1.0 - (-9.5 * dt).exp());
-        v_pitch += (pitch_target - v_pitch) * (1.0 - (-9.0 * dt).exp());
-        v_yaw += (t_yaw - v_yaw) * (1.0 - (-11.0 * dt).exp());
+        v_pitch += (t_pitch - v_pitch) * (1.0 - (-9.0 * dt).exp());
+        v_yaw += (t_yaw - v_yaw) * (1.0 - (-13.0 * dt).exp());
 
         // Advance spline t along forward component
-        t = (t + (fwd_vel * dt) / track_length) % 1.0;
+        t = (t + (out_vt * dt) / track_length) % 1.0;
         if t < 0.0 {
             t += 1.0;
         }
@@ -522,5 +554,7 @@ pub extern "C" fn step_player_physics(
         PLAYER_STATE[11] = v_yaw;
         PLAYER_STATE[12] = events as f32;
         PLAYER_STATE[13] = drift_tier;
+        PLAYER_STATE[14] = lat_slip;
+        PLAYER_STATE[15] = yaw;
     }
 }

@@ -2465,15 +2465,15 @@
     const _camLookMat = new THREE.Matrix4();
     const _camTargetQuat = new THREE.Quaternion();
     let camLatSmooth = 0;
-    let camSwingSmooth = 0;
+    let camYawSmooth = 0;
 
     function snapCameraToPlayer() {
       sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
       camLatSmooth = player.lateral;
-      camSwingSmooth = 0;
+      camYawSmooth = 0;
       const carPos = _sPos.clone().addScaledVector(_sBin, player.lateral).addScaledVector(_sNorm, HOVER_BASE);
-      camPosSmooth.copy(carPos).addScaledVector(_sTan, -6.2).addScaledVector(_sNorm, 2.35);
-      _camLookAt.copy(carPos).addScaledVector(_sTan, 16.0).addScaledVector(_sNorm, 1.0);
+      camPosSmooth.copy(carPos).addScaledVector(_sTan, -6.5).addScaledVector(_sNorm, 2.45);
+      _camLookAt.copy(carPos).addScaledVector(_sTan, 15.0).addScaledVector(_sNorm, 1.0);
       _camLookMat.lookAt(camPosSmooth, _camLookAt, _sNorm);
       camQuatSmooth.setFromRotationMatrix(_camLookMat);
       camera.position.copy(camPosSmooth);
@@ -2492,27 +2492,33 @@
       const speedNorm = Math.min(1, player.speedKmh / MAX_BOOST_KMH);
       const isBoosting = player.boostTimer > 0;
 
-      // Cinematic supercar FOV (62° -> 71° + subtle punch): keeps the Citroën DS Survolt large & heroic!
-      const targetFov = 62 + speedNorm * 8.5 + (isBoosting ? 2.5 : 0) + gameFeel.fovPunch * 0.45;
-      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8.5 * dt));
+      // Dynamic supercar FOV (62° -> 72°): keeps the Citroën DS Survolt large & heroic!
+      const targetFov = 62 + speedNorm * 9.0 + (isBoosting ? 2.8 : 0) + gameFeel.fovPunch * 0.45;
+      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6.0 * dt));
       camera.updateProjectionMatrix();
 
-      // Heroic close chase framing: never pulls away when accelerating!
-      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-4.8 * dt));
-      const targetSwing = (player.driftDir !== 0 ? -player.driftDir * 1.45 : -player.steerSmooth * 0.75);
-      camSwingSmooth += (targetSwing - camSwingSmooth) * (1 - Math.exp(-6.5 * dt));
+      // Camión-de-Nieve inspired spring-lagged chase camera (trails car heading smoothly in drifts!)
+      const carHeading = player.latVel || 0;
+      camYawSmooth += (carHeading - camYawSmooth) * Math.min(1, dt * 3.8);
+      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-7.5 * dt));
       sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
 
-      const followDist = 6.2 - (isBoosting ? 0.35 : 0);
-      const followHeight = 2.35;
-      const camAnchorLat = camLatSmooth * 0.48 + camSwingSmooth;
+      const followDist = 6.5 - (isBoosting ? 0.3 : 0);
+      const followHeight = 2.45;
+      const lagAngle = camYawSmooth * 0.58;
+      const backT = Math.cos(lagAngle);
+      const backB = Math.sin(lagAngle);
 
-      _camTargetPos.copy(_sPos)
-        .addScaledVector(_sBin, camAnchorLat)
-        .addScaledVector(_sTan, -followDist)
-        .addScaledVector(_sNorm, HOVER_BASE + followHeight);
+      const carAnchor = _sPos.clone()
+        .addScaledVector(_sBin, camLatSmooth)
+        .addScaledVector(_sNorm, HOVER_BASE);
 
-      const posLerp = 1 - Math.exp(-12.5 * dt);
+      _camTargetPos.copy(carAnchor)
+        .addScaledVector(_sTan, -backT * followDist)
+        .addScaledVector(_sBin, -backB * followDist)
+        .addScaledVector(_sNorm, followHeight);
+
+      const posLerp = 1 - Math.exp(-9.5 * dt);
       camPosSmooth.lerp(_camTargetPos, posLerp);
 
       // Anti-clipping guarantee
@@ -2524,17 +2530,17 @@
         camPosSmooth.addScaledVector(_sNorm, minClearance - heightAboveTrack);
       }
 
-      // Look-ahead right over the roofline so the car silhouette & upcoming corners both read clearly
-      const lookAheadT = player.t + 22 / TRACK_LENGTH;
+      // Look ahead over the car's hood & into the drift direction
+      const lookAheadT = player.t + 18 / TRACK_LENGTH;
       sampleTrack(lookAheadT, _sPos, _sTan, _sNorm, _sBin);
       _camLookAt.copy(_sPos)
-        .addScaledVector(_sBin, camLatSmooth * 0.38 - camSwingSmooth * 0.35)
+        .addScaledVector(_sBin, camLatSmooth * 0.72 + Math.sin(carHeading) * 3.2)
         .addScaledVector(_sNorm, 1.35);
 
       _camLookMat.lookAt(camPosSmooth, _camLookAt, player.worldNorm);
       _camTargetQuat.setFromRotationMatrix(_camLookMat);
 
-      const rotLerp = 1 - Math.exp(-10.0 * dt);
+      const rotLerp = 1 - Math.exp(-9.5 * dt);
       camQuatSmooth.slerp(_camTargetQuat, rotLerp);
 
       camera.position.copy(camPosSmooth);
@@ -2711,15 +2717,24 @@
           ps[9] = player.visualRoll;
           ps[10] = player.visualPitch;
           ps[11] = player.visualYaw;
+          ps[14] = player.latSlip || 0;
 
           player.prevT = player.t;
-          wasmEngine.exports.step_player_physics(
-            dt, accelInput, brakeInput, steerInput,
-            keys.drift ? 1 : 0, keys.boost ? 1 : 0,
-            hasBarrier(player.t) ? 1 : 0,
-            margin, HALF_WIDTH, TRACK_LENGTH,
-            KMH_TO_UNITS, MAX_BASE_KMH, MAX_BOOST_KMH
-          );
+          // 90 Hz substeps (just like Camión-de-Nieve) for silky frame-rate-independent bicycle-drift physics
+          const subSteps = Math.max(1, Math.min(4, Math.ceil(dt / (1 / 90))));
+          const subDt = dt / subSteps;
+          let ev = 0;
+          for (let s = 0; s < subSteps; s++) {
+            wasmEngine.exports.step_player_physics(
+              subDt, accelInput, brakeInput, steerInput,
+              keys.drift ? 1 : 0, keys.boost ? 1 : 0,
+              hasBarrier(ps[0]) ? 1 : 0,
+              margin, HALF_WIDTH, TRACK_LENGTH,
+              KMH_TO_UNITS, MAX_BASE_KMH, MAX_BOOST_KMH
+            );
+            ev |= (ps[12] | 0);
+            if (ev & 4) break;
+          }
 
           player.t = ps[0];
           player.lateral = ps[1];
@@ -2730,11 +2745,12 @@
           player.driftCharge = ps[6];
           player.driftDir = ps[7];
           player.steerSmooth = ps[8];
-          player.isDrifting = Math.abs(player.driftDir) > 0.5;
+          player.isDrifting = Math.abs(player.driftDir) > 0.5 || Math.abs(ps[14]) > 6.5;
           player.driftTier = ps[13] | 0;
           player.visualRoll = ps[9];
           player.visualPitch = ps[10];
           player.visualYaw = ps[11];
+          player.latSlip = ps[14];
 
           // 3-Tier Drift Charge HUD indicator
           elDriftInd.classList.toggle('active', player.isDrifting);
@@ -2748,7 +2764,6 @@
             elDriftInd.style.color = '#ffe600';
           }
 
-          const ev = ps[12] | 0;
           if (ev & 128) {
             // Tactile drift-entry squash & light trauma
             gameFeel.triggerSquash(0.92, 1.12, 0.14);
