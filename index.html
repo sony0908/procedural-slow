@@ -406,10 +406,10 @@
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x030612);
-    scene.fog = new THREE.FogExp2(0x040818, 0.0018);
+    scene.background = new THREE.Color(0x0a101b);
+    scene.fog = new THREE.FogExp2(0x0a101b, 0.0046);
 
-    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.35, 1750);
+    const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.35, 420);
 
     const composer = new EffectComposer(renderer);
     const renderPass = new RenderPass(scene, camera);
@@ -707,135 +707,158 @@
     }
 
     // =========================================================================
-    // 4. PROCEDURAL HIGH-DETAIL PBR WET CYBERPUNK ASPHALT TEXTURES (1024x1024)
+    // 4. PROCEDURAL BLACK ARCHITECTURAL CONCRETE + CRISP NEON LINES (1024x1024)
     // =========================================================================
     function createTrackTextures() {
       const size = 1024;
 
-      // 1) ALBEDO: high-contrast weathered tarmac + multi-scale basalt/quartz grit + highway deck details
+      // 1) ALBEDO: deep black-charcoal poured concrete slabs, trowel mottling, seams & recessed neon channels
       const cCol = document.createElement('canvas');
       cCol.width = size; cCol.height = size;
       const ctx = cCol.getContext('2d');
-      ctx.fillStyle = '#242a34';
+      ctx.fillStyle = '#14171e';
       ctx.fillRect(0, 0, size, size);
 
-      // Subtle mottled asphalt patches (repaired tar & weathered concrete variation)
-      for (let i = 0; i < 42; i++) {
+      // Poured concrete trowel mottling (layered large & medium blotches)
+      for (let i = 0; i < 85; i++) {
         const px = Math.random() * size;
         const py = Math.random() * size;
-        const pw = 60 + Math.random() * 180;
-        const ph = 80 + Math.random() * 240;
-        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(14, 17, 23, 0.28)' : 'rgba(54, 62, 76, 0.22)';
-        ctx.fillRect(px, py, pw, ph);
+        const r = 35 + Math.random() * 115;
+        const g = ctx.createRadialGradient(px, py, 4, px, py, r);
+        const light = Math.random() > 0.48;
+        g.addColorStop(0, light ? 'rgba(46, 52, 64, 0.30)' : 'rgba(6, 8, 12, 0.38)');
+        g.addColorStop(1, 'rgba(20, 23, 30, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
       }
 
-      // Multi-scale asphalt aggregate grit (visible coarse stone & mineral highlights)
-      for (let i = 0; i < 34000; i++) {
+      // Coarse black-concrete aggregate & micro-pitting
+      for (let i = 0; i < 42000; i++) {
         const x = Math.random() * size;
         const y = Math.random() * size;
         const r = Math.random();
-        if (r < 0.45) {
-          ctx.fillStyle = '#141820'; // dark basalt pit
+        if (r < 0.5) {
+          ctx.fillStyle = '#0b0d12';
           ctx.fillRect(x, y, 2, 2);
-        } else if (r < 0.85) {
-          ctx.fillStyle = '#323a48'; // medium tarmac stone
+        } else if (r < 0.88) {
+          ctx.fillStyle = '#252b36';
           ctx.fillRect(x, y, 2, 2);
         } else {
-          ctx.fillStyle = '#505b6d'; // quartz mineral fleck
+          ctx.fillStyle = '#3f4859';
           ctx.fillRect(x, y, 1.5, 1.5);
         }
       }
 
-      // Darkened rubber/tire-wear driving corridors
-      const drawWear = (cx, w) => {
-        const g = ctx.createLinearGradient(cx - w, 0, cx + w, 0);
-        g.addColorStop(0, 'rgba(8,10,14,0)');
-        g.addColorStop(0.5, 'rgba(8,10,14,0.48)');
-        g.addColorStop(1, 'rgba(8,10,14,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(cx - w, 0, w * 2, size);
-      };
-      drawWear(size * 0.28, size * 0.14);
-      drawWear(size * 0.72, size * 0.14);
-
-      // Elevated-highway concrete/steel deck expansion seams & tarred cracks
+      // Modular concrete slab joints (heavy horizontal grooves + vertical panel seams)
       for (let y = 0; y < size; y += 128) {
-        ctx.fillStyle = '#0c0f15';
-        ctx.fillRect(0, y, size, 6);
-        ctx.fillStyle = 'rgba(130, 148, 172, 0.24)';
-        ctx.fillRect(0, y + 6, size, 2);
-        // Steel bridge joint rivets along shoulders
-        ctx.fillStyle = '#4a5568';
-        for (let x = 18; x < 76; x += 18) {
-          ctx.fillRect(x, y + 10, 5, 5);
-          ctx.fillRect(size - x - 5, y + 10, 5, 5);
+        ctx.fillStyle = '#06080c';
+        ctx.fillRect(0, y, size, 7);
+        ctx.fillStyle = 'rgba(110, 128, 152, 0.28)';
+        ctx.fillRect(0, y + 7, size, 2);
+        // Formwork tie-holes along each concrete slab
+        ctx.fillStyle = '#07090d';
+        for (const tx of [120, 320, 704, 904]) {
+          ctx.beginPath(); ctx.arc(tx, y + 64, 5, 0, Math.PI * 2); ctx.fill();
         }
       }
-      // Subtle longitudinal deck seams
-      ctx.fillStyle = 'rgba(10, 13, 18, 0.65)';
-      ctx.fillRect(size * 0.25, 0, 3, size);
-      ctx.fillRect(size * 0.75, 0, 3, size);
+      for (const sx of [size * 0.25, size * 0.75]) {
+        ctx.fillStyle = '#07090e';
+        ctx.fillRect(sx - 2, 0, 4, size);
+        ctx.fillStyle = 'rgba(100, 118, 142, 0.18)';
+        ctx.fillRect(sx + 2, 0, 1.5, size);
+      }
 
-      // Industrial side drainage grates & bolted curb plates
-      ctx.fillStyle = '#1b212b';
-      ctx.fillRect(0, 0, 44, size);
-      ctx.fillRect(size - 44, 0, 44, size);
-      ctx.fillStyle = '#090c11';
+      // Industrial side channels
+      ctx.fillStyle = '#0e1118';
+      ctx.fillRect(0, 0, 46, size);
+      ctx.fillRect(size - 46, 0, 46, size);
+      ctx.fillStyle = '#05070a';
       for (let y = 10; y < size; y += 32) {
         ctx.fillRect(8, y, 26, 12);
         ctx.fillRect(size - 34, y, 26, 12);
       }
 
-      // Crisp weathered highway markings (solid outer lines + dashed center amber divider)
-      ctx.fillStyle = 'rgba(218, 226, 236, 0.58)';
-      ctx.fillRect(52, 0, 12, size);
-      ctx.fillRect(size - 64, 0, 12, size);
-      ctx.fillStyle = 'rgba(230, 172, 72, 0.62)';
-      for (let y = 20; y < size; y += 128) {
-        ctx.fillRect(size * 0.5 - 5, y, 10, 62);
+      // 2) EMISSIVE NEON LINES MAP (crisp recessed architectural neon lines in the black concrete!)
+      const cEmiss = document.createElement('canvas');
+      cEmiss.width = size; cEmiss.height = size;
+      const eCtx = cEmiss.getContext('2d');
+      eCtx.fillStyle = '#000000';
+      eCtx.fillRect(0, 0, size, size);
+
+      // Clean outer electric-cyan LED channels inlaid in the concrete
+      const drawGlowLine = (x, w, coreCol, haloCol) => {
+        const g = eCtx.createLinearGradient(x - w * 2.5, 0, x + w * 3.5, 0);
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(0.5, haloCol);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        eCtx.fillStyle = g;
+        eCtx.fillRect(x - w * 2.5, 0, w * 6, size);
+        eCtx.fillStyle = coreCol;
+        eCtx.fillRect(x, 0, w, size);
+      };
+      drawGlowLine(56, 7, '#6ee7ff', 'rgba(30, 190, 240, 0.45)');
+      drawGlowLine(size - 63, 7, '#6ee7ff', 'rgba(30, 190, 240, 0.45)');
+
+      // Sleek twin inner lane-guide neon strips (subtle cool-cyan)
+      eCtx.fillStyle = 'rgba(56, 200, 245, 0.35)';
+      eCtx.fillRect(size * 0.25 - 1.5, 0, 3, size);
+      eCtx.fillRect(size * 0.75 - 1.5, 0, 3, size);
+
+      // Crisp warm-amber recessed center road dashes
+      eCtx.fillStyle = '#f5b041';
+      for (let y = 24; y < size; y += 128) {
+        eCtx.fillRect(size * 0.5 - 4, y, 8, 54);
       }
 
-      // 2) DEDICATED BUMP HEIGHTMAP: crisp stone tooth + deep expansion seams + grate relief
+      // Subtle glowing cross-joint tech accents on shoulders
+      eCtx.fillStyle = 'rgba(90, 220, 255, 0.55)';
+      for (let y = 0; y < size; y += 128) {
+        eCtx.fillRect(68, y + 2, 34, 3);
+        eCtx.fillRect(size - 102, y + 2, 34, 3);
+      }
+
+      // 3) DEDICATED BUMP HEIGHTMAP: heavy concrete grain + deep slab joints + recessed channels
       const cBump = document.createElement('canvas');
       cBump.width = size; cBump.height = size;
       const bCtx = cBump.getContext('2d');
       bCtx.fillStyle = '#808080';
       bCtx.fillRect(0, 0, size, size);
-      for (let i = 0; i < 36000; i++) {
-        const v = 55 + Math.floor(Math.random() * 145);
+      for (let i = 0; i < 42000; i++) {
+        const v = 40 + Math.floor(Math.random() * 170);
         bCtx.fillStyle = `rgb(${v},${v},${v})`;
         bCtx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
       }
-      bCtx.fillStyle = '#101010';
-      for (let y = 0; y < size; y += 128) bCtx.fillRect(0, y, size, 6);
-      bCtx.fillRect(size * 0.25, 0, 3, size);
-      bCtx.fillRect(size * 0.75, 0, 3, size);
+      bCtx.fillStyle = '#080808';
+      for (let y = 0; y < size; y += 128) bCtx.fillRect(0, y, size, 7);
+      bCtx.fillRect(size * 0.25 - 2, 0, 4, size);
+      bCtx.fillRect(size * 0.75 - 2, 0, 4, size);
       for (let y = 10; y < size; y += 32) {
         bCtx.fillRect(8, y, 26, 12);
         bCtx.fillRect(size - 34, y, 26, 12);
       }
 
-      // 3) ROUGHNESS MAP: matte coarse asphalt (#a8a8a8) vs glossy rain puddles (#161616)
+      // 4) ROUGHNESS MAP: matte textured concrete (#b0b0b0) vs wet rain puddles (#141414)
       const cRough = document.createElement('canvas');
       cRough.width = size; cRough.height = size;
       const rCtx = cRough.getContext('2d');
-      rCtx.fillStyle = '#a8a8a8';
+      rCtx.fillStyle = '#b0b0b0';
       rCtx.fillRect(0, 0, size, size);
-
-      for (let i = 0; i < 10000; i++) {
-        const v = 130 + Math.floor(Math.random() * 75);
+      for (let i = 0; i < 12000; i++) {
+        const v = 135 + Math.floor(Math.random() * 75);
         rCtx.fillStyle = `rgb(${v},${v},${v})`;
         rCtx.fillRect(Math.random() * size, Math.random() * size, 3, 3);
       }
       for (let i = 0; i < 55; i++) {
         const x = 60 + Math.random() * (size - 120);
         const y = Math.random() * size;
-        const rx = 35 + Math.random() * 85;
-        const ry = 55 + Math.random() * 150;
+        const rx = 38 + Math.random() * 88;
+        const ry = 55 + Math.random() * 155;
         const grad = rCtx.createRadialGradient(x, y, 6, x, y, Math.max(rx, ry));
-        grad.addColorStop(0, 'rgba(20, 20, 20, 0.94)');
+        grad.addColorStop(0, 'rgba(18, 18, 18, 0.94)');
         grad.addColorStop(0.65, 'rgba(46, 46, 46, 0.65)');
-        grad.addColorStop(1, 'rgba(168, 168, 168, 0)');
+        grad.addColorStop(1, 'rgba(176, 176, 176, 0)');
         rCtx.fillStyle = grad;
         rCtx.beginPath();
         rCtx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
@@ -845,7 +868,7 @@
       const setupTex = (c, isColor) => {
         const t = new THREE.CanvasTexture(c);
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
-        t.repeat.set(1, 320);
+        t.repeat.set(1, 300);
         if (isColor) t.colorSpace = THREE.SRGBColorSpace;
         t.anisotropy = 8;
         return t;
@@ -853,13 +876,14 @@
 
       return {
         map: setupTex(cCol, true),
+        emissiveMap: setupTex(cEmiss, true),
         bumpMap: setupTex(cBump, false),
         roughnessMap: setupTex(cRough, false)
       };
     }
 
     // =========================================================================
-    // 5. BUILD TEXTURED CYBERPUNK TRACK, GUNMETAL RAILS, TARMAC STUDS & GANTRY
+    // 5. BUILD BLACK CONCRETE TRACK, GUNMETAL RAILS, TARMAC STUDS & GANTRY
     // =========================================================================
     const trackTex = createTrackTextures();
     const flowShaderUniforms = { uTime: { value: 0 } };
@@ -902,7 +926,7 @@
         }
       }
 
-      // Top wet asphalt driving deck with crisp dedicated bump relief
+      // Top black concrete deck with crisp inlaid neon lines & heavy bump relief
       addRibbon({ x: -HALF_WIDTH, y: 0 }, { x: HALF_WIDTH, y: 0 }, { x: 0, y: 1 }, 1);
       const topGeo = new THREE.BufferGeometry();
       topGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -912,12 +936,15 @@
 
       const topMat = new THREE.MeshStandardMaterial({
         map: trackTex.map,
+        emissive: 0xffffff,
+        emissiveMap: trackTex.emissiveMap,
+        emissiveIntensity: 1.05,
         bumpMap: trackTex.bumpMap,
-        bumpScale: 0.24,
+        bumpScale: 0.30,
         roughnessMap: trackTex.roughnessMap,
-        metalness: 0.28,
-        roughness: 0.72,
-        envMapIntensity: 1.35
+        metalness: 0.22,
+        roughness: 0.78,
+        envMapIntensity: 1.25
       });
       scene.add(new THREE.Mesh(topGeo, topMat));
 
@@ -2699,7 +2726,7 @@
             player.fallPos.copy(player.worldPos);
             player.fallVel
               .copy(player.worldTan).multiplyScalar(worldSpeed * 0.65)
-              .addScaledVector(player.worldBin, player.latVel * 0.85)
+              .addScaledVector(player.worldBin, Math.sin(player.latVel) * worldSpeed * 0.85)
               .addScaledVector(player.worldNorm, -8);
             gameFeel.addTrauma(0.55);
             audio.playFall();
