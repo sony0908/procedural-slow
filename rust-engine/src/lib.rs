@@ -499,21 +499,24 @@ pub extern "C" fn step_player_physics(
                     0.0
                 };
                 lateral = wall_sign * margin;
-                if impact_vel > 4.2 {
-                    let loss = (0.84 - impact_vel * 0.011).max(0.64);
-                    speed_kmh = (speed_kmh * loss).max(95.0);
-                    boost_timer *= 0.2;
-                    car_angle = -wall_sign * (car_angle.abs() * 0.38).clamp(0.06, 0.16);
-                    lat_slip *= -0.35;
+                if impact_vel > 4.5 {
+                    let loss = (0.86 - impact_vel * 0.010).max(0.68);
+                    speed_kmh = (speed_kmh * loss).max(100.0);
+                    boost_timer *= 0.25;
+                    // Smooth rail-grind alignment: tiny gentle nudge off the wall, ZERO pinball bounce!
+                    car_angle = -wall_sign * (car_angle.abs() * 0.10).clamp(0.015, 0.045);
+                    lat_slip = -wall_sign * 1.2;
                     drift_dir = 0.0;
                     drift_charge = 0.0;
                     events |= 1;
                 } else {
                     if (car_angle >= 0.0) == (wall_sign >= 0.0) {
-                        car_angle *= 0.45;
+                        car_angle *= 0.22;
                     }
-                    lat_slip *= 0.5;
-                    speed_kmh = (speed_kmh - 220.0 * dt).max(100.0);
+                    if (lat_slip >= 0.0) == (wall_sign >= 0.0) {
+                        lat_slip *= 0.15;
+                    }
+                    speed_kmh = (speed_kmh - 210.0 * dt).max(100.0);
                     events |= 2;
                 }
             }

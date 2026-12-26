@@ -3142,7 +3142,7 @@
               const lossFactor = Math.max(0.65, 0.85 - impactVel * 0.012);
               player.speedKmh = Math.max(95, player.speedKmh * lossFactor);
               player.boostTimer *= 0.25;
-              player.latVel = -wallSign * Math.max(6.5, impactVel * 0.55);
+              player.latVel = -wallSign * Math.min(3.2, Math.max(1.2, impactVel * 0.15));
               player.wallHitShake = Math.min(0.42, 0.16 + impactVel * 0.014);
               spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, wallSign || 1, 6);
               audio.playWallHit();
@@ -3151,7 +3151,7 @@
                 player.wallToastCooldown = 0.9;
               }
             } else {
-              player.latVel = -wallSign * 1.4;
+              player.latVel = -wallSign * 0.4;
               player.speedKmh = Math.max(100, player.speedKmh - 290 * dt);
               player.wallHitShake = Math.max(player.wallHitShake, 0.08);
               spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, wallSign || 1, 2);
