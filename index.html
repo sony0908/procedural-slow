@@ -666,11 +666,11 @@
     const trackCurve = new THREE.CatmullRomCurve3(rawControlPoints, true, 'catmullrom', 0.45);
     const TRACK_LENGTH = trackCurve.getLength();
 
-    // Open-edge no-barrier zones (u in [0, 1]): thrilling open skyway stretches with guide rails on sharpest entries/exits
+    // Open-edge no-barrier zones (u in [0, 1]): STRAIGHTAWAYS ONLY — all curves, chicanes & loops have full barriers!
     const NO_BARRIER_ZONES = [
-      [0.095, 0.160],  // High-speed skyway climb
-      [0.495, 0.560],  // Canyon switchback stretch
-      [0.880, 0.935]   // Final open-edge S-descent
+      [0.018, 0.055],  // Start/Finish straightaway launch
+      [0.305, 0.338],  // Straight plunge approaching the vertical loop
+      [0.458, 0.488]   // Straight exit plunge after the vertical loop
     ];
     function hasBarrier(u) {
       const w = ((u % 1) + 1) % 1;
@@ -3048,23 +3048,95 @@
         if (ai.prevT > 0.85 && ai.t < 0.15) ai.lap++;
         ai.progress = (ai.lap - 1) + ai.t;
 
-        // Near-Miss detection with player
+        // Near-Miss detection with player (skimming past without colliding!)
         if (ai.nearMissCooldown > 0) ai.nearMissCooldown -= dt;
         let tGap = Math.abs(player.t - ai.t);
         if (tGap > 0.5) tGap = 1 - tGap;
         const worldGapZ = tGap * TRACK_LENGTH;
         const worldGapX = Math.abs(player.lateral - ai.lateral);
-        if (worldGapZ < 5.0 && worldGapX < 3.4 && player.speedKmh > 380) {
-          if (worldGapZ < 3.2 && worldGapX < 1.8) {
-            const push = Math.sign(player.lateral - ai.lateral || 1);
-            player.lateral += push * 16 * dt;
-            player.speedKmh = Math.max(140, player.speedKmh * (1 - 0.18 * dt));
-            spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
-          } else if (ai.nearMissCooldown <= 0) {
-            ai.nearMissCooldown = 2.4;
-            player.boostMeter = Math.min(100, player.boostMeter + 18);
-            audio.playBeep(1120, 0.12, 'sine', 0.28);
-            showToast('NEAR MISS +18% BOOST', '#00f6ff');
+        if (!player.isFalling && worldGapZ < 5.2 && worldGapX < 3.5 && (worldGapZ >= 4.35 || worldGapX >= 2.15) && player.speedKmh > 340 && ai.nearMissCooldown <= 0) {
+          ai.nearMissCooldown = 2.4;
+          player.boostMeter = Math.min(100, player.boostMeter + 18);
+          audio.playBeep(1120, 0.12, 'sine', 0.28);
+          showToast('NEAR MISS +18% BOOST', '#3588f2');
+        }
+      }
+
+      // --- SOLID ELASTIC CAR-TO-CAR COLLISIONS (PLAYER vs AI & AI vs AI) ---
+      const COLL_LEN = 4.35;
+      const COLL_WID = 2.15;
+      if (player.carHitCooldown > 0) player.carHitCooldown = Math.max(0, player.carHitCooldown - dt);
+
+      for (let i = 0; i < racers.length; i++) {
+        const a = racers[i];
+        if (a.isFalling) continue;
+        for (let j = i + 1; j < racers.length; j++) {
+          const b = racers[j];
+          if (b.isFalling) continue;
+
+          // Signed longitudinal gap (a ahead of b if dtSigned > 0)
+          let dtSigned = a.t - b.t;
+          if (dtSigned > 0.5) dtSigned -= 1;
+          else if (dtSigned < -0.5) dtSigned += 1;
+          const dz = dtSigned * TRACK_LENGTH;
+          if (Math.abs(dz) >= COLL_LEN) continue;
+
+          const dx = a.lateral - b.lateral;
+          if (Math.abs(dx) >= COLL_WID) continue;
+
+          const overlapX = COLL_WID - Math.abs(dx);
+          const overlapZ = COLL_LEN - Math.abs(dz);
+          const involvesPlayer = a.isPlayer || b.isPlayer;
+
+          if (overlapX < overlapZ) {
+            // Side-to-side shoulder slam!
+            const dirX = dx >= 0 ? 1 : -1;
+            const sep = overlapX + 0.08;
+            a.lateral += dirX * sep * 0.55;
+            b.lateral -= dirX * sep * 0.45;
+
+            // Transfer lateral slip & subtle heading kick
+            if (a.isPlayer) {
+              a.latSlip = THREE.MathUtils.clamp((a.latSlip || 0) + dirX * 9.5, -32, 32);
+              a.latVel = THREE.MathUtils.clamp((a.latVel || 0) + dirX * 0.08, -0.75, 0.75);
+              a.speedKmh = Math.max(95, a.speedKmh * 0.94);
+            } else {
+              a.speedKmh = Math.max(95, a.speedKmh * 0.96);
+            }
+            if (b.isPlayer) {
+              b.latSlip = THREE.MathUtils.clamp((b.latSlip || 0) - dirX * 9.5, -32, 32);
+              b.latVel = THREE.MathUtils.clamp((b.latVel || 0) - dirX * 0.08, -0.75, 0.75);
+              b.speedKmh = Math.max(95, b.speedKmh * 0.94);
+            } else {
+              b.speedKmh = Math.max(95, b.speedKmh * 0.96);
+            }
+          } else {
+            // Front-to-back ramming! Rear car transfers momentum to front car
+            const dirZ = dz >= 0 ? 1 : -1; // +1 means a is ahead of b
+            const sepT = (overlapZ + 0.12) / TRACK_LENGTH;
+            a.t = (a.t + dirZ * sepT * 0.45 + 1) % 1;
+            b.t = (b.t - dirZ * sepT * 0.55 + 1) % 1;
+
+            const front = dirZ > 0 ? a : b;
+            const rear = dirZ > 0 ? b : a;
+            const relKmh = Math.max(0, rear.speedKmh - front.speedKmh);
+            const transfer = Math.max(32, relKmh * 0.55);
+            rear.speedKmh = Math.max(85, rear.speedKmh - transfer * 0.85);
+            front.speedKmh = Math.min(MAX_BOOST_KMH, front.speedKmh + transfer * 0.48);
+          }
+
+          // Keep collided cars inside barriers if barriers exist
+          if (hasBarrier(a.t)) a.lateral = THREE.MathUtils.clamp(a.lateral, -margin, margin);
+          if (hasBarrier(b.t)) b.lateral = THREE.MathUtils.clamp(b.lateral, -margin, margin);
+
+          // Tactile impact feedback (sparks, metallic thud, camera jolt & squash)
+          if (involvesPlayer && (!player.carHitCooldown || player.carHitCooldown <= 0)) {
+            player.carHitCooldown = 0.22;
+            const midPos = a.worldPos.clone().add(b.worldPos).multiplyScalar(0.5);
+            spawnSparks(midPos, player.worldTan, player.worldNorm, player.worldBin, 14);
+            audio.playWallHit();
+            gameFeel.addTrauma(0.28);
+            gameFeel.triggerSquash(0.93, 1.09, 0.15);
           }
         }
       }
