@@ -1727,14 +1727,14 @@
     const TOTAL_LAPS = 3;
 
     const RACER_CONFIGS = [
-      { isPlayer: true,  bodyHex: 0x0b1a36, accentHex: 0x00f6ff, startT: 0.994, lat: -3.2, baseSpeed: 1.0 },
-      { isPlayer: false, bodyHex: 0x3b082c, accentHex: 0xff1ea8, startT: 0.996, lat:  3.2, baseSpeed: 0.94 },
-      { isPlayer: false, bodyHex: 0x102e1a, accentHex: 0x00ff88, startT: 0.998, lat: -3.2, baseSpeed: 0.91 },
-      { isPlayer: false, bodyHex: 0x3a2006, accentHex: 0xffaa00, startT: 0.000, lat:  3.2, baseSpeed: 0.88 },
-      { isPlayer: false, bodyHex: 0x1e0e42, accentHex: 0x9d4edd, startT: 0.002, lat: -3.2, baseSpeed: 0.85 },
-      { isPlayer: false, bodyHex: 0x3d0814, accentHex: 0xff2a55, startT: 0.004, lat:  3.2, baseSpeed: 0.83 },
-      { isPlayer: false, bodyHex: 0x082a3b, accentHex: 0x38bdf8, startT: 0.006, lat: -3.2, baseSpeed: 0.80 },
-      { isPlayer: false, bodyHex: 0x332c08, accentHex: 0xffe600, startT: 0.008, lat:  3.2, baseSpeed: 0.78 }
+      { isPlayer: true,  bodyHex: 0x0b1a36, accentHex: 0x00f6ff, startT: 0.994, lat: -3.2, baseSpeed: 1.00 },
+      { isPlayer: false, bodyHex: 0x3b082c, accentHex: 0xff1ea8, startT: 0.996, lat:  3.2, baseSpeed: 1.04 },
+      { isPlayer: false, bodyHex: 0x102e1a, accentHex: 0x00ff88, startT: 0.998, lat: -3.2, baseSpeed: 1.02 },
+      { isPlayer: false, bodyHex: 0x3a2006, accentHex: 0xffaa00, startT: 0.000, lat:  3.2, baseSpeed: 0.99 },
+      { isPlayer: false, bodyHex: 0x1e0e42, accentHex: 0x9d4edd, startT: 0.002, lat: -3.2, baseSpeed: 0.97 },
+      { isPlayer: false, bodyHex: 0x3d0814, accentHex: 0xff2a55, startT: 0.004, lat:  3.2, baseSpeed: 0.95 },
+      { isPlayer: false, bodyHex: 0x082a3b, accentHex: 0x38bdf8, startT: 0.006, lat: -3.2, baseSpeed: 0.92 },
+      { isPlayer: false, bodyHex: 0x332c08, accentHex: 0xffe600, startT: 0.008, lat:  3.2, baseSpeed: 0.90 }
     ];
 
     const racers = RACER_CONFIGS.map((cfg, index) => {
@@ -2102,14 +2102,14 @@
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-7.0 * dt));
       camera.updateProjectionMatrix();
 
-      // Let camera lag slightly laterally so you visibly feel the car sweeping across the road
-      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-5.2 * dt));
+      // Keep camera closer to track centerline so steering visibly sweeps the car across the screen!
+      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-3.8 * dt));
       sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
 
       // Target camera position behind player, aligned to track normal
-      const followDist = 8.6 + speedNorm * 1.6 - (isBoosting ? 0.45 : 0);
-      const followHeight = 3.25 + speedNorm * 0.4;
-      const camAnchorLat = THREE.MathUtils.lerp(camLatSmooth, player.lateral, 0.55);
+      const followDist = 9.0 + speedNorm * 1.5 - (isBoosting ? 0.45 : 0);
+      const followHeight = 3.45 + speedNorm * 0.35;
+      const camAnchorLat = camLatSmooth * 0.28;
 
       _camTargetPos.copy(_sPos)
         .addScaledVector(_sBin, camAnchorLat)
@@ -2129,11 +2129,11 @@
         camPosSmooth.addScaledVector(_sNorm, minClearance - heightAboveTrack);
       }
 
-      // Look-ahead along spline tangent + subtle heading lead
+      // Look-ahead down the track so left/right lane positioning is unmistakably clear
       const lookAheadT = player.t + 24 / TRACK_LENGTH;
       sampleTrack(lookAheadT, _sPos, _sTan, _sNorm, _sBin);
       _camLookAt.copy(_sPos)
-        .addScaledVector(_sBin, camLatSmooth * 0.55 + Math.sin(player.heading) * 4.5)
+        .addScaledVector(_sBin, camLatSmooth * 0.22)
         .addScaledVector(_sNorm, 1.45);
 
       _camLookMat.lookAt(camPosSmooth, _camLookAt, player.worldNorm);
@@ -2254,7 +2254,7 @@
 
       raceElapsed += dt;
 
-      // --- PLAYER ARCADE PHYSICS (HEADING + CENTRIFUGAL CORNERING + WALL DRAG) ---
+      // --- PURE ARCADE PLAYER PHYSICS (NO AUTO-CENTERING, CRISP DRIFT & WALL PENALTY) ---
       const accelInput = (keys.up || isTouchDevice) ? 1 : 0;
       const brakeInput = keys.down ? 1 : 0;
       const steerInput = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
@@ -2274,38 +2274,37 @@
       }
       const isBoosting = player.boostTimer > 0;
 
-      // Readable arcade acceleration & responsive braking
+      // Crisp arcade acceleration & responsive braking
       const targetMaxKmh = isBoosting ? MAX_BOOST_KMH : MAX_BASE_KMH;
       let pitchTarget = 0;
       if (isBoosting) {
-        player.speedKmh += (targetMaxKmh - player.speedKmh) * (1 - Math.exp(-4.2 * dt));
+        player.speedKmh += (targetMaxKmh - player.speedKmh) * (1 - Math.exp(-4.5 * dt));
         pitchTarget = 0.075;
       } else if (accelInput > 0) {
-        const accelRate = 195 * (1 - 0.28 * (player.speedKmh / MAX_BASE_KMH));
+        const accelRate = 205 * (1 - 0.26 * (player.speedKmh / MAX_BASE_KMH));
         player.speedKmh = Math.min(targetMaxKmh, player.speedKmh + accelRate * dt);
-        pitchTarget = 0.038;
+        pitchTarget = 0.04;
       } else if (brakeInput > 0) {
-        player.speedKmh = Math.max(0, player.speedKmh - 420 * dt);
+        player.speedKmh = Math.max(0, player.speedKmh - 440 * dt);
         pitchTarget = -0.07;
       } else {
         player.speedKmh = Math.max(0, player.speedKmh - 95 * dt);
       }
-      // Smoothly bleed down excess boost speed once boost ends
       if (!isBoosting && player.speedKmh > MAX_BASE_KMH) {
-        player.speedKmh -= 145 * dt;
+        player.speedKmh -= 150 * dt;
       }
 
-      // Drift Mechanic (only effective when moving & steering/cornering)
-      const wantsDrift = keys.drift && player.speedKmh > 180;
+      // Pure Arcade Drift Mechanic (Shift): huge lateral agility + sparks + turbo on release
+      const wantsDrift = keys.drift && player.speedKmh > 170;
       if (wantsDrift) {
         player.isDrifting = true;
-        if (Math.abs(steerInput) > 0 || Math.abs(player.heading) > 0.14) {
+        if (Math.abs(steerInput) > 0 || Math.abs(player.latVel) > 5.0) {
           player.driftCharge += dt;
-          player.boostMeter = Math.min(100, player.boostMeter + 18 * dt);
+          player.boostMeter = Math.min(100, player.boostMeter + 19 * dt);
         }
         elDriftInd.classList.add('active');
       } else {
-        if (player.isDrifting && player.driftCharge > 0.45) {
+        if (player.isDrifting && player.driftCharge > 0.42) {
           player.boostTimer = Math.max(player.boostTimer, 0.95);
           player.boostMeter = Math.min(100, player.boostMeter + 14);
           audio.playBoost();
@@ -2316,46 +2315,33 @@
         elDriftInd.classList.remove('active');
       }
 
-      // Compute track horizontal curvature ahead -> real centrifugal corner push!
+      // Compute track curvature -> pure arcade outward corner push (forces active steering!)
       const lookStepDist = 12;
       sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
-      const curTan = _sTan.clone();
       const curBin = _sBin.clone();
       sampleTrack(player.t + lookStepDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
-      // turnRate > 0 when track curves RIGHT (+B), < 0 when track curves LEFT (-B)
       const turnRate = (_sTan.dot(curBin)) / lookStepDist;
 
       const worldSpeed = player.speedKmh * KMH_TO_UNITS;
-      const speedRatio = Math.min(1, player.speedKmh / MAX_BASE_KMH);
 
-      // Arcade Heading Steering:
-      // 1) Track curve rotates the track under the car, naturally swinging nose outward if you don't steer!
-      // 2) Player steering turns the nose directly into the corner with snappy arcade authority.
-      const steerPower = (player.isDrifting ? 2.85 : 2.15) * (0.45 + 0.55 * speedRatio);
-      const maxHeading = player.isDrifting ? 0.62 : 0.46;
+      // Pure Arcade Lateral Control — ZERO auto-centering!
+      // Car stays in whatever lane you place it; curves slide you outward unless you steer/drift in!
+      const maxLatSpeed = player.isDrifting ? 34.0 : 22.5;
+      const steerAccel = player.isDrifting ? 15.0 : 18.0;
+      const glideDecay = player.isDrifting ? 3.2 : 6.2;
 
       if (steerInput !== 0) {
-        player.heading += steerInput * steerPower * dt;
+        const targetVel = steerInput * maxLatSpeed;
+        player.latVel += (targetVel - player.latVel) * (1 - Math.exp(-steerAccel * dt));
       } else {
-        // Gentle self-aligning aerodynamic stability (does NOT recenter lane — only straightens nose gradually)
-        player.heading *= Math.exp(-(player.isDrifting ? 2.2 : 4.2) * dt);
+        // Hover glide decay to 0 velocity (never pulls toward center lane 0!)
+        player.latVel *= Math.exp(-glideDecay * dt);
       }
 
-      // Apply track curvature yaw lag so curves require active steering
-      player.heading -= turnRate * worldSpeed * (player.isDrifting ? 0.55 : 0.72) * dt;
-      player.heading = THREE.MathUtils.clamp(player.heading, -maxHeading, maxHeading);
-
-      // Lateral velocity from car heading + centrifugal slide in sharp corners
-      const centrifugalAccel = -turnRate * worldSpeed * worldSpeed * (player.isDrifting ? 0.24 : 0.34);
-      const headingLatVel = Math.sin(player.heading) * Math.max(worldSpeed, 14) * (player.isDrifting ? 1.15 : 0.92);
-      const grip = player.isDrifting ? 4.8 : 8.5;
-      player.latVel += (headingLatVel - player.latVel) * (1 - Math.exp(-grip * dt));
+      // Arcade centrifugal corner slide (pushes car toward outer rail on sharp curves)
+      const centrifugalAccel = -turnRate * worldSpeed * worldSpeed * (player.isDrifting ? 0.28 : 0.44);
       player.latVel += centrifugalAccel * dt;
-
-      // Slight cornering speed scrub when carving hard without boost
-      if (Math.abs(player.heading) > 0.28 && !isBoosting) {
-        player.speedKmh = Math.max(120, player.speedKmh - Math.abs(player.heading) * 42 * dt);
-      }
+      player.latVel = THREE.MathUtils.clamp(player.latVel, -42, 42);
 
       player.lateral += player.latVel * dt;
 
@@ -2365,13 +2351,11 @@
         const impactVel = Math.abs(player.latVel) * (Math.sign(player.latVel) === wallSign ? 1 : 0);
         player.lateral = wallSign * margin;
 
-        // Hard impact bounce + immediate speed penalty
         if (impactVel > 3.5) {
-          const lossFactor = Math.max(0.68, 0.86 - impactVel * 0.012);
+          const lossFactor = Math.max(0.65, 0.85 - impactVel * 0.012);
           player.speedKmh = Math.max(95, player.speedKmh * lossFactor);
           player.boostTimer *= 0.25;
-          player.latVel = -wallSign * Math.max(5.5, impactVel * 0.52);
-          player.heading = -wallSign * 0.14;
+          player.latVel = -wallSign * Math.max(6.5, impactVel * 0.55);
           player.wallHitShake = Math.min(0.42, 0.16 + impactVel * 0.014);
           spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 14);
           audio.playWallHit();
@@ -2380,26 +2364,27 @@
             player.wallToastCooldown = 0.9;
           }
         } else {
-          // Continuous wall grinding heavily drains speed
-          player.latVel = -wallSign * 1.2;
-          if (Math.sign(player.heading) === wallSign) player.heading *= 0.6;
-          player.speedKmh = Math.max(105, player.speedKmh - 280 * dt);
+          // Continuous wall grinding heavily slows the car
+          player.latVel = -wallSign * 1.4;
+          player.speedKmh = Math.max(100, player.speedKmh - 290 * dt);
           player.wallHitShake = Math.max(player.wallHitShake, 0.08);
           spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
         }
       }
 
-      // Visual roll, pitch, yaw reflect real arcade heading & drift angle
-      const targetRoll = -steerInput * (player.isDrifting ? 0.38 : 0.26) - player.heading * 0.25;
-      const targetYaw = -player.heading * (player.isDrifting ? 1.35 : 0.95);
-      player.visualRoll += (targetRoll - player.visualRoll) * (1 - Math.exp(-10 * dt));
+      // Snappy arcade visual tilt (bank into turns + dramatic drift yaw)
+      const latNorm = THREE.MathUtils.clamp(player.latVel / maxLatSpeed, -1, 1);
+      const targetRoll = -steerInput * (player.isDrifting ? 0.42 : 0.30) - latNorm * 0.16;
+      const targetYaw = player.isDrifting
+        ? (-steerInput * 0.44 - latNorm * 0.12)
+        : (-steerInput * 0.16 - latNorm * 0.08);
+      player.visualRoll += (targetRoll - player.visualRoll) * (1 - Math.exp(-12 * dt));
       player.visualPitch += (pitchTarget - player.visualPitch) * (1 - Math.exp(-9 * dt));
       player.visualYaw += (targetYaw - player.visualYaw) * (1 - Math.exp(-12 * dt));
 
-      // Advance player along spline (forward projection cos(heading))
+      // Advance player along spline
       player.prevT = player.t;
-      const forwardSpeed = worldSpeed * Math.cos(player.heading * 0.65);
-      const deltaT = (forwardSpeed * dt) / TRACK_LENGTH;
+      const deltaT = (worldSpeed * dt) / TRACK_LENGTH;
       player.t = (player.t + deltaT) % 1;
 
       // Lap completion check
@@ -2439,21 +2424,39 @@
         }
       }
 
-      // --- 7 AI RIVALS ---
+      // --- 7 COMPETITIVE AI RIVALS (FAST, BOOST-CAPABLE, ACTIVE WEAVING) ---
       for (let i = 1; i < racers.length; i++) {
         const ai = racers[i];
-        // Gentle rubber-banding so races stay intense and close
-        const progDiff = player.progress - ai.progress;
-        const rubber = Math.max(-0.08, Math.min(0.12, progDiff * 0.45));
-        const desiredKmh = MAX_BASE_KMH * (ai.aiBaseFactor + rubber);
-        ai.speedKmh += (desiredKmh - ai.speedKmh) * (1 - Math.exp(-2.2 * dt));
 
-        // Smooth lateral weaving
-        const targetLat = Math.sin(elapsed * ai.aiWeaveFreq + ai.aiPhase) * ai.aiWeaveAmp;
+        if (ai.boostTimer > 0) ai.boostTimer = Math.max(0, ai.boostTimer - dt);
+
+        // AI hits Boost Pads too!
+        for (const pad of boostPads) {
+          let dtPad = Math.abs(ai.t - pad.t);
+          if (dtPad > 0.5) dtPad = 1 - dtPad;
+          if (dtPad < 0.004 && Math.abs(ai.lateral - pad.lat) < 3.0 && ai.boostTimer < 0.3) {
+            ai.boostTimer = 0.9;
+          }
+        }
+
+        // Occasional tactical turbo burst for top rivals when fighting for position
+        const progDiff = player.progress - ai.progress;
+        if (ai.boostTimer <= 0 && progDiff > 0.015 && Math.random() < 0.35 * dt) {
+          ai.boostTimer = 1.0;
+        }
+
+        // Competitive rubber-banding: keeps pack intense and forces you to race cleanly & use boost!
+        const rubber = Math.max(-0.05, Math.min(0.18, progDiff * 0.75));
+        const boostBonus = ai.boostTimer > 0 ? 155 : 0;
+        const desiredKmh = Math.min(MAX_BOOST_KMH, MAX_BASE_KMH * (ai.aiBaseFactor + rubber) + boostBonus);
+        ai.speedKmh += (desiredKmh - ai.speedKmh) * (1 - Math.exp(-3.4 * dt));
+
+        // Dynamic lateral weaving & racing line changes
+        const targetLat = Math.sin(elapsed * ai.aiWeaveFreq * 1.25 + ai.aiPhase) * (ai.aiWeaveAmp + 1.4);
         const prevLat = ai.lateral;
-        ai.lateral += (targetLat - ai.lateral) * (1 - Math.exp(-2.4 * dt));
+        ai.lateral += (targetLat - ai.lateral) * (1 - Math.exp(-2.8 * dt));
         const latRate = (ai.lateral - prevLat) / Math.max(dt, 0.001);
-        ai.visualRoll = THREE.MathUtils.clamp(-latRate * 0.025, -0.25, 0.25);
+        ai.visualRoll = THREE.MathUtils.clamp(-latRate * 0.03, -0.28, 0.28);
 
         ai.prevT = ai.t;
         ai.t = (ai.t + (ai.speedKmh * KMH_TO_UNITS * dt) / TRACK_LENGTH) % 1;
@@ -2466,17 +2469,17 @@
         if (tGap > 0.5) tGap = 1 - tGap;
         const worldGapZ = tGap * TRACK_LENGTH;
         const worldGapX = Math.abs(player.lateral - ai.lateral);
-        if (worldGapZ < 5.0 && worldGapX < 3.4 && player.speedKmh > 420) {
-          // Soft bump avoidance if overlapping
+        if (worldGapZ < 5.0 && worldGapX < 3.4 && player.speedKmh > 380) {
           if (worldGapZ < 3.2 && worldGapX < 1.8) {
             const push = Math.sign(player.lateral - ai.lateral || 1);
-            player.lateral += push * 14 * dt;
+            player.lateral += push * 16 * dt;
+            player.speedKmh = Math.max(140, player.speedKmh * (1 - 0.18 * dt));
             spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
           } else if (ai.nearMissCooldown <= 0) {
-            ai.nearMissCooldown = 2.6;
-            player.boostMeter = Math.min(100, player.boostMeter + 16);
+            ai.nearMissCooldown = 2.4;
+            player.boostMeter = Math.min(100, player.boostMeter + 18);
             audio.playBeep(1120, 0.12, 'sine', 0.28);
-            showToast('NEAR MISS +16% BOOST', '#00f6ff');
+            showToast('NEAR MISS +18% BOOST', '#00f6ff');
           }
         }
       }
