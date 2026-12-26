@@ -149,9 +149,9 @@ pub extern "C" fn sample_track_frame(t: f32) {
 
 #[no_mangle]
 pub extern "C" fn step_rain(dt: f32, cam_x: f32, cam_y: f32, cam_z: f32, speed_norm: f32) {
-    let fall = 95.0 * dt;
-    let dz = (30.0 + speed_norm * 140.0) * dt;
-    let streak_z = (1.4 + speed_norm * 4.5) * 0.25;
+    let fall = 78.0 * dt;
+    let dz = (22.0 + speed_norm * 70.0) * dt;
+    let streak_z = (0.55 + speed_norm * 1.15) * 0.22;
 
     unsafe {
         for i in 0..RAIN_COUNT {
@@ -176,7 +176,7 @@ pub extern "C" fn step_rain(dt: f32, cam_x: f32, cam_y: f32, cam_z: f32, speed_n
             RAIN_VERTS[v + 1] = wy;
             RAIN_VERTS[v + 2] = wz;
             RAIN_VERTS[v + 3] = wx;
-            RAIN_VERTS[v + 4] = wy + 1.8;
+            RAIN_VERTS[v + 4] = wy + 1.05;
             RAIN_VERTS[v + 5] = wz - streak_z;
         }
     }

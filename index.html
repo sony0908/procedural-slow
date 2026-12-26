@@ -712,103 +712,150 @@
     function createTrackTextures() {
       const size = 1024;
 
-      // Albedo canvas: dark rain-soaked urban asphalt + aggregate grain + tire wear + subtle lane markings
+      // 1) ALBEDO: high-contrast weathered tarmac + multi-scale basalt/quartz grit + highway deck details
       const cCol = document.createElement('canvas');
       cCol.width = size; cCol.height = size;
       const ctx = cCol.getContext('2d');
-      ctx.fillStyle = '#181c24';
+      ctx.fillStyle = '#242a34';
       ctx.fillRect(0, 0, size, size);
 
-      // Fine asphalt mineral grain
-      for (let i = 0; i < 18000; i++) {
-        const x = Math.random() * size;
-        const y = Math.random() * size;
-        const v = 18 + Math.floor(Math.random() * 28);
-        ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
-        ctx.fillRect(x, y, 2, 2);
+      // Subtle mottled asphalt patches (repaired tar & weathered concrete variation)
+      for (let i = 0; i < 42; i++) {
+        const px = Math.random() * size;
+        const py = Math.random() * size;
+        const pw = 60 + Math.random() * 180;
+        const ph = 80 + Math.random() * 240;
+        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(14, 17, 23, 0.28)' : 'rgba(54, 62, 76, 0.22)';
+        ctx.fillRect(px, py, pw, ph);
       }
 
-      // Subtle darkened tire-wear tracks in left & right driving corridors
+      // Multi-scale asphalt aggregate grit (visible coarse stone & mineral highlights)
+      for (let i = 0; i < 34000; i++) {
+        const x = Math.random() * size;
+        const y = Math.random() * size;
+        const r = Math.random();
+        if (r < 0.45) {
+          ctx.fillStyle = '#141820'; // dark basalt pit
+          ctx.fillRect(x, y, 2, 2);
+        } else if (r < 0.85) {
+          ctx.fillStyle = '#323a48'; // medium tarmac stone
+          ctx.fillRect(x, y, 2, 2);
+        } else {
+          ctx.fillStyle = '#505b6d'; // quartz mineral fleck
+          ctx.fillRect(x, y, 1.5, 1.5);
+        }
+      }
+
+      // Darkened rubber/tire-wear driving corridors
       const drawWear = (cx, w) => {
         const g = ctx.createLinearGradient(cx - w, 0, cx + w, 0);
-        g.addColorStop(0, 'rgba(6,8,12,0)');
-        g.addColorStop(0.5, 'rgba(6,8,12,0.42)');
-        g.addColorStop(1, 'rgba(6,8,12,0)');
+        g.addColorStop(0, 'rgba(8,10,14,0)');
+        g.addColorStop(0.5, 'rgba(8,10,14,0.48)');
+        g.addColorStop(1, 'rgba(8,10,14,0)');
         ctx.fillStyle = g;
         ctx.fillRect(cx - w, 0, w * 2, size);
       };
       drawWear(size * 0.28, size * 0.14);
       drawWear(size * 0.72, size * 0.14);
 
-      // Concrete/steel bridge deck expansion joints & micro-cracks
-      ctx.strokeStyle = 'rgba(8, 10, 14, 0.75)';
-      ctx.lineWidth = 4;
+      // Elevated-highway concrete/steel deck expansion seams & tarred cracks
       for (let y = 0; y < size; y += 128) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
-        ctx.strokeStyle = 'rgba(130, 150, 175, 0.10)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(0, y + 3); ctx.lineTo(size, y + 3); ctx.stroke();
-        ctx.strokeStyle = 'rgba(8, 10, 14, 0.75)';
-        ctx.lineWidth = 4;
+        ctx.fillStyle = '#0c0f15';
+        ctx.fillRect(0, y, size, 6);
+        ctx.fillStyle = 'rgba(130, 148, 172, 0.24)';
+        ctx.fillRect(0, y + 6, size, 2);
+        // Steel bridge joint rivets along shoulders
+        ctx.fillStyle = '#4a5568';
+        for (let x = 18; x < 76; x += 18) {
+          ctx.fillRect(x, y + 10, 5, 5);
+          ctx.fillRect(size - x - 5, y + 10, 5, 5);
+        }
+      }
+      // Subtle longitudinal deck seams
+      ctx.fillStyle = 'rgba(10, 13, 18, 0.65)';
+      ctx.fillRect(size * 0.25, 0, 3, size);
+      ctx.fillRect(size * 0.75, 0, 3, size);
+
+      // Industrial side drainage grates & bolted curb plates
+      ctx.fillStyle = '#1b212b';
+      ctx.fillRect(0, 0, 44, size);
+      ctx.fillRect(size - 44, 0, 44, size);
+      ctx.fillStyle = '#090c11';
+      for (let y = 10; y < size; y += 32) {
+        ctx.fillRect(8, y, 26, 12);
+        ctx.fillRect(size - 34, y, 26, 12);
       }
 
-      // Subtle weathered highway lane markings (muted warm-white & asphalt-worn dashes)
-      ctx.fillStyle = 'rgba(215, 222, 232, 0.34)';
-      ctx.fillRect(42, 0, 10, size);
-      ctx.fillRect(size - 52, 0, 10, size);
-
-      // Center dashed divider + side drainage grates
-      ctx.fillStyle = 'rgba(225, 175, 85, 0.42)';
-      for (let y = 24; y < size; y += 128) {
-        ctx.fillRect(size * 0.5 - 4, y, 8, 56);
-      }
-      ctx.fillStyle = 'rgba(10, 13, 18, 0.85)';
-      for (let y = 16; y < size; y += 64) {
-        ctx.fillRect(10, y, 22, 24);
-        ctx.fillRect(size - 32, y, 22, 24);
+      // Crisp weathered highway markings (solid outer lines + dashed center amber divider)
+      ctx.fillStyle = 'rgba(218, 226, 236, 0.58)';
+      ctx.fillRect(52, 0, 12, size);
+      ctx.fillRect(size - 64, 0, 12, size);
+      ctx.fillStyle = 'rgba(230, 172, 72, 0.62)';
+      for (let y = 20; y < size; y += 128) {
+        ctx.fillRect(size * 0.5 - 5, y, 10, 62);
       }
 
-      // Roughness canvas: realistic wet rain puddles (mirror dark) vs damp asphalt (mid-rough)
+      // 2) DEDICATED BUMP HEIGHTMAP: crisp stone tooth + deep expansion seams + grate relief
+      const cBump = document.createElement('canvas');
+      cBump.width = size; cBump.height = size;
+      const bCtx = cBump.getContext('2d');
+      bCtx.fillStyle = '#808080';
+      bCtx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 36000; i++) {
+        const v = 55 + Math.floor(Math.random() * 145);
+        bCtx.fillStyle = `rgb(${v},${v},${v})`;
+        bCtx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+      }
+      bCtx.fillStyle = '#101010';
+      for (let y = 0; y < size; y += 128) bCtx.fillRect(0, y, size, 6);
+      bCtx.fillRect(size * 0.25, 0, 3, size);
+      bCtx.fillRect(size * 0.75, 0, 3, size);
+      for (let y = 10; y < size; y += 32) {
+        bCtx.fillRect(8, y, 26, 12);
+        bCtx.fillRect(size - 34, y, 26, 12);
+      }
+
+      // 3) ROUGHNESS MAP: matte coarse asphalt (#a8a8a8) vs glossy rain puddles (#161616)
       const cRough = document.createElement('canvas');
       cRough.width = size; cRough.height = size;
       const rCtx = cRough.getContext('2d');
-      rCtx.fillStyle = '#7c7c7c';
+      rCtx.fillStyle = '#a8a8a8';
       rCtx.fillRect(0, 0, size, size);
 
-      // Asphalt micro-roughness noise
-      for (let i = 0; i < 6000; i++) {
-        const v = 90 + Math.floor(Math.random() * 65);
+      for (let i = 0; i < 10000; i++) {
+        const v = 130 + Math.floor(Math.random() * 75);
         rCtx.fillStyle = `rgb(${v},${v},${v})`;
         rCtx.fillRect(Math.random() * size, Math.random() * size, 3, 3);
       }
-      // Glossy rain puddles
-      for (let i = 0; i < 75; i++) {
-        const x = Math.random() * size;
+      for (let i = 0; i < 55; i++) {
+        const x = 60 + Math.random() * (size - 120);
         const y = Math.random() * size;
-        const rx = 38 + Math.random() * 95;
-        const ry = 55 + Math.random() * 160;
-        const grad = rCtx.createRadialGradient(x, y, 4, x, y, Math.max(rx, ry));
-        grad.addColorStop(0, 'rgba(18, 18, 18, 0.92)');
-        grad.addColorStop(0.65, 'rgba(42, 42, 42, 0.55)');
-        grad.addColorStop(1, 'rgba(124, 124, 124, 0)');
+        const rx = 35 + Math.random() * 85;
+        const ry = 55 + Math.random() * 150;
+        const grad = rCtx.createRadialGradient(x, y, 6, x, y, Math.max(rx, ry));
+        grad.addColorStop(0, 'rgba(20, 20, 20, 0.94)');
+        grad.addColorStop(0.65, 'rgba(46, 46, 46, 0.65)');
+        grad.addColorStop(1, 'rgba(168, 168, 168, 0)');
         rCtx.fillStyle = grad;
         rCtx.beginPath();
         rCtx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
         rCtx.fill();
       }
 
-      const map = new THREE.CanvasTexture(cCol);
-      map.wrapS = map.wrapT = THREE.RepeatWrapping;
-      map.repeat.set(1, 185);
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = 8;
+      const setupTex = (c, isColor) => {
+        const t = new THREE.CanvasTexture(c);
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(1, 320);
+        if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 8;
+        return t;
+      };
 
-      const roughnessMap = new THREE.CanvasTexture(cRough);
-      roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
-      roughnessMap.repeat.set(1, 185);
-      roughnessMap.anisotropy = 8;
-
-      return { map, roughnessMap };
+      return {
+        map: setupTex(cCol, true),
+        bumpMap: setupTex(cBump, false),
+        roughnessMap: setupTex(cRough, false)
+      };
     }
 
     // =========================================================================
@@ -855,7 +902,7 @@
         }
       }
 
-      // Top wet asphalt driving deck
+      // Top wet asphalt driving deck with crisp dedicated bump relief
       addRibbon({ x: -HALF_WIDTH, y: 0 }, { x: HALF_WIDTH, y: 0 }, { x: 0, y: 1 }, 1);
       const topGeo = new THREE.BufferGeometry();
       topGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -865,12 +912,12 @@
 
       const topMat = new THREE.MeshStandardMaterial({
         map: trackTex.map,
+        bumpMap: trackTex.bumpMap,
+        bumpScale: 0.24,
         roughnessMap: trackTex.roughnessMap,
-        bumpMap: trackTex.roughnessMap,
-        bumpScale: 0.08,
-        metalness: 0.35,
-        roughness: 0.58,
-        envMapIntensity: 1.25
+        metalness: 0.28,
+        roughness: 0.72,
+        envMapIntensity: 1.35
       });
       scene.add(new THREE.Mesh(topGeo, topMat));
 
@@ -1360,26 +1407,26 @@
     }
     rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
     const rainMat = new THREE.LineBasicMaterial({
-      color: 0x8ae8ff, transparent: true, opacity: 0.30, blending: THREE.AdditiveBlending, depthWrite: false
+      color: 0x738fa8, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false
     });
     const rainLines = new THREE.LineSegments(rainGeo, rainMat);
     rainLines.frustumCulled = false;
     scene.add(rainLines);
 
-    // Radial Speed Lines attached to camera
-    const SPEEDLINE_COUNT = 90;
+    // Subtle Peripheral Speed Lines (only around outer viewport edges, never cluttering the car!)
+    const SPEEDLINE_COUNT = 32;
     const speedLineGeo = new THREE.BufferGeometry();
     const speedLinePos = new Float32Array(SPEEDLINE_COUNT * 6);
     const speedLineSeeds = [];
     for (let i = 0; i < SPEEDLINE_COUNT; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const rad = 2.6 + Math.random() * 4.5;
-      const z = -Math.random() * 24 - 2;
+      const ang = (i / SPEEDLINE_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.15;
+      const rad = 5.4 + Math.random() * 3.8;
+      const z = -Math.random() * 22 - 3;
       speedLineSeeds.push({ ang, rad, z });
     }
     speedLineGeo.setAttribute('position', new THREE.BufferAttribute(speedLinePos, 3));
     const speedLineMat = new THREE.LineBasicMaterial({
-      color: 0x00f6ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false
+      color: 0x9ab8d4, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false
     });
     const speedLines = new THREE.LineSegments(speedLineGeo, speedLineMat);
     speedLines.frustumCulled = false;
@@ -1395,12 +1442,12 @@
         posAttr.needsUpdate = true;
       } else {
         const arr = posAttr.array;
-        const fall = 95 * dt;
-        const streakZ = 1.4 + speedNorm * 4.5;
+        const fall = 78 * dt;
+        const streakZ = (0.55 + speedNorm * 1.15) * 0.22;
         for (let i = 0; i < RAIN_COUNT; i++) {
           let rx = rainOffsets[i * 3];
           let ry = rainOffsets[i * 3 + 1] - fall;
-          let rz = rainOffsets[i * 3 + 2] + (30 + speedNorm * 140) * dt;
+          let rz = rainOffsets[i * 3 + 2] + (22 + speedNorm * 70) * dt;
           if (ry < -38) ry += 76;
           if (rz > 14) rz -= 108;
           rainOffsets[i * 3 + 1] = ry;
@@ -1410,19 +1457,19 @@
           const wz = camPos.z + rz;
           const idx = i * 6;
           arr[idx] = wx; arr[idx + 1] = wy; arr[idx + 2] = wz;
-          arr[idx + 3] = wx; arr[idx + 4] = wy + 1.8; arr[idx + 5] = wz - streakZ * 0.25;
+          arr[idx + 3] = wx; arr[idx + 4] = wy + 1.05; arr[idx + 5] = wz - streakZ;
         }
         posAttr.needsUpdate = true;
       }
 
-      // Camera-space radial speed lines
-      const intensity = Math.max(0, (speedNorm - 0.52) / 0.48) + (isBoosting ? 0.55 : 0);
-      speedLineMat.opacity = Math.min(0.45, intensity * 0.35);
-      speedLineMat.color.setHex(isBoosting ? 0xf5b942 : 0xb8d4eb);
+      // Subtle peripheral speed streaks (only above 72% speed or during boost)
+      const intensity = Math.max(0, (speedNorm - 0.72) / 0.28) + (isBoosting ? 0.45 : 0);
+      speedLineMat.opacity = Math.min(0.20, intensity * 0.14);
+      speedLineMat.color.setHex(isBoosting ? 0xe8b55a : 0x9ab8d4);
       if (intensity > 0.01) {
         const sArr = speedLineGeo.attributes.position.array;
-        const spd = (40 + speedNorm * 95 + (isBoosting ? 50 : 0)) * dt;
-        const len = 1.6 + speedNorm * 3.8 + (isBoosting ? 2.5 : 0);
+        const spd = (32 + speedNorm * 65 + (isBoosting ? 35 : 0)) * dt;
+        const len = 1.1 + speedNorm * 1.8 + (isBoosting ? 1.2 : 0);
         for (let i = 0; i < SPEEDLINE_COUNT; i++) {
           const s = speedLineSeeds[i];
           s.z += spd;
