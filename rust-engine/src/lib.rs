@@ -286,6 +286,13 @@ pub extern "C" fn step_sparks(dt: f32) {
     }
 }
 
+// PLAYER_STATE layout (16 f32s):
+// [0]=t, [1]=lateral, [2]=latVel, [3]=speedKmh, [4]=boostMeter, [5]=boostTimer,
+// [6]=driftCharge, [7]=driftDir (-1, 0, +1), [8]=steerSmooth (-1..1),
+// [9]=visualRoll, [10]=visualPitch, [11]=visualYaw, [12]=eventFlags, [13]=driftTier (0..3)
+// eventFlags bitmask:
+//   1=wallHardHit, 2=wallScrape, 4=fellOff, 8=driftTurboT1, 16=manualBoost, 32=driftTurboT2, 64=driftTurboT3, 128=driftStart
+
 #[no_mangle]
 pub extern "C" fn step_player_physics(
     dt: f32,
@@ -310,13 +317,14 @@ pub extern "C" fn step_player_physics(
         let mut boost_meter = PLAYER_STATE[4];
         let mut boost_timer = PLAYER_STATE[5];
         let mut drift_charge = PLAYER_STATE[6];
-        let mut is_drifting = PLAYER_STATE[7] > 0.5;
-        let mut wall_shake = (PLAYER_STATE[8] - 1.8 * dt).max(0.0);
+        let mut drift_dir = PLAYER_STATE[7]; // -1 left drift, +1 right drift, 0 not drifting
+        let mut steer_smooth = PLAYER_STATE[8];
         let mut v_roll = PLAYER_STATE[9];
         let mut v_pitch = PLAYER_STATE[10];
         let mut v_yaw = PLAYER_STATE[11];
         let mut events: i32 = 0;
 
+        // Manual Plasma Boost (Space)
         if boost_held != 0 && boost_meter >= 18.0 && boost_timer <= 0.05 {
             boost_timer = 1.25;
             boost_meter = (boost_meter - 28.0).max(0.0);
@@ -327,43 +335,82 @@ pub extern "C" fn step_player_physics(
         }
         let is_boosting = boost_timer > 0.0;
 
+        // Crisp arcade acceleration & strong braking
         let target_max = if is_boosting { max_boost_kmh } else { max_base_kmh };
         let pitch_target: f32;
         if is_boosting {
-            speed_kmh += (target_max - speed_kmh) * (1.0 - (-4.5 * dt).exp());
-            pitch_target = 0.075;
+            speed_kmh += (target_max - speed_kmh) * (1.0 - (-5.2 * dt).exp());
+            pitch_target = 0.08;
         } else if accel > 0.5 {
-            let accel_rate = 205.0 * (1.0 - 0.26 * (speed_kmh / max_base_kmh));
+            let accel_rate = 225.0 * (1.0 - 0.25 * (speed_kmh / max_base_kmh));
             speed_kmh = (speed_kmh + accel_rate * dt).min(target_max);
-            pitch_target = 0.04;
+            pitch_target = 0.038;
         } else if brake > 0.5 {
-            speed_kmh = (speed_kmh - 440.0 * dt).max(0.0);
-            pitch_target = -0.07;
+            speed_kmh = (speed_kmh - 480.0 * dt).max(0.0);
+            pitch_target = -0.075;
         } else {
-            speed_kmh = (speed_kmh - 95.0 * dt).max(0.0);
+            speed_kmh = (speed_kmh - 90.0 * dt).max(0.0);
             pitch_target = 0.0;
         }
         if !is_boosting && speed_kmh > max_base_kmh {
-            speed_kmh -= 150.0 * dt;
+            speed_kmh -= 155.0 * dt;
         }
 
-        // Pure Arcade Drift
-        let wants_drift = drift_held != 0 && speed_kmh > 170.0;
-        if wants_drift {
-            is_drifting = true;
-            if steer.abs() > 0.0 || lat_vel.abs() > 5.0 {
-                drift_charge += dt;
-                boost_meter = (boost_meter + 19.0 * dt).min(100.0);
+        // Progressive snappy steering input smoothing (<50ms latency)
+        let steer_resp = if steer.abs() > 0.01 { 22.0 } else { 14.0 };
+        steer_smooth += (steer - steer_smooth) * (1.0 - (-steer_resp * dt).exp());
+
+        // --- MARIO KART / RIDGE RACER DRIFT-LOCK WITH COUNTER-STEER MODULATION ---
+        let can_drift = drift_held != 0 && speed_kmh > 175.0;
+        if can_drift {
+            if drift_dir.abs() < 0.5 {
+                // Lock drift direction on entry from steer input or current lateral slide
+                if steer.abs() > 0.1 {
+                    drift_dir = if steer > 0.0 { 1.0 } else { -1.0 };
+                    events |= 128; // drift entry squash/sound
+                } else if lat_vel.abs() > 4.0 {
+                    drift_dir = if lat_vel > 0.0 { 1.0 } else { -1.0 };
+                    events |= 128;
+                }
+            }
+            if drift_dir.abs() > 0.5 {
+                // Steering INTO the drift charges faster; counter-steering widens the arc cleanly
+                let into_drift = if (steer * drift_dir) > 0.1 { 1.35 } else { 0.85 };
+                drift_charge += dt * into_drift;
+                boost_meter = (boost_meter + 18.0 * dt).min(100.0);
             }
         } else {
-            if is_drifting && drift_charge > 0.42 {
-                boost_timer = boost_timer.max(0.95);
-                boost_meter = (boost_meter + 14.0).min(100.0);
-                events |= 8;
+            // Release drift -> 3-Tier Turbo!
+            if drift_dir.abs() > 0.5 {
+                if drift_charge >= 1.65 {
+                    boost_timer = boost_timer.max(1.45);
+                    boost_meter = (boost_meter + 24.0).min(100.0);
+                    events |= 64; // Tier 3 ULTRA DRIFT TURBO
+                } else if drift_charge >= 0.95 {
+                    boost_timer = boost_timer.max(1.0);
+                    boost_meter = (boost_meter + 16.0).min(100.0);
+                    events |= 32; // Tier 2 SUPER DRIFT TURBO
+                } else if drift_charge >= 0.40 {
+                    boost_timer = boost_timer.max(0.65);
+                    boost_meter = (boost_meter + 10.0).min(100.0);
+                    events |= 8; // Tier 1 MINI DRIFT TURBO
+                }
             }
-            is_drifting = false;
+            drift_dir = 0.0;
             drift_charge = 0.0;
         }
+        let is_drifting = drift_dir.abs() > 0.5;
+        let drift_tier: f32 = if !is_drifting {
+            0.0
+        } else if drift_charge >= 1.65 {
+            3.0
+        } else if drift_charge >= 0.95 {
+            2.0
+        } else if drift_charge >= 0.40 {
+            1.0
+        } else {
+            0.0
+        };
 
         // Track curvature via Rust spline sampling
         let cur = sample_frame_internal(t);
@@ -371,19 +418,28 @@ pub extern "C" fn step_player_physics(
         let turn_rate = (ahead[3] * cur[9] + ahead[4] * cur[10] + ahead[5] * cur[11]) / 12.0;
 
         let world_speed = speed_kmh * kmh_to_units;
-        let max_lat = if is_drifting { 34.0 } else { 22.5 };
-        let steer_accel = if is_drifting { 15.0 } else { 18.0 };
-        let glide_decay = if is_drifting { 3.2 } else { 6.2 };
 
-        if steer.abs() > 0.01 {
-            let target_vel = steer * max_lat;
-            lat_vel += (target_vel - lat_vel) * (1.0 - (-steer_accel * dt).exp());
+        // Pure Arcade Lateral Dynamics — ZERO auto-centering!
+        if is_drifting {
+            // Drift-Lock carving: base turn in drift_dir, modulated by steer (-0.25 counter-steer to +1.45 deep apex carve!)
+            let mod_factor = 0.62 + (steer * drift_dir) * 0.85; // range ~ -0.23 to +1.47
+            let target_lat_vel = drift_dir * mod_factor * 28.0;
+            lat_vel += (target_lat_vel - lat_vel) * (1.0 - (-10.5 * dt).exp());
         } else {
-            lat_vel *= (-glide_decay * dt).exp();
+            // Progressive non-linear arcade steering: fine precision on tap, snappy authority on hold
+            let curved = steer_smooth.signum() * steer_smooth.abs().powf(1.25);
+            if steer.abs() > 0.01 {
+                let target_vel = curved * 24.5;
+                lat_vel += (target_vel - lat_vel) * (1.0 - (-19.0 * dt).exp());
+            } else {
+                // Clean hover glide to rest (NEVER pulls toward center lane 0!)
+                lat_vel *= (-7.2 * dt).exp();
+            }
         }
 
-        let cent = -turn_rate * world_speed * world_speed * (if is_drifting { 0.28 } else { 0.44 });
-        lat_vel = (lat_vel + cent * dt).clamp(-42.0, 42.0);
+        // Arcade centrifugal outward slide on horizontal curves (drifting cuts centrifugal slide in half!)
+        let cent = -turn_rate * world_speed * world_speed * (if is_drifting { 0.22 } else { 0.46 });
+        lat_vel = (lat_vel + cent * dt).clamp(-44.0, 44.0);
         lateral += lat_vel * dt;
 
         // Barrier collision vs open-edge drop-off
@@ -396,36 +452,41 @@ pub extern "C" fn step_player_physics(
                     0.0
                 };
                 lateral = wall_sign * margin;
-                if impact_vel > 3.5 {
-                    let loss = (0.85 - impact_vel * 0.012).max(0.65);
+                if impact_vel > 3.8 {
+                    let loss = (0.84 - impact_vel * 0.012).max(0.64);
                     speed_kmh = (speed_kmh * loss).max(95.0);
-                    boost_timer *= 0.25;
-                    lat_vel = -wall_sign * (impact_vel * 0.55).max(6.5);
-                    wall_shake = (0.16 + impact_vel * 0.014).min(0.42);
+                    boost_timer *= 0.2;
+                    lat_vel = -wall_sign * (impact_vel * 0.56).max(7.0);
+                    drift_dir = 0.0;
+                    drift_charge = 0.0;
                     events |= 1;
                 } else {
-                    lat_vel = -wall_sign * 1.4;
+                    lat_vel = -wall_sign * 1.5;
                     speed_kmh = (speed_kmh - 290.0 * dt).max(100.0);
-                    wall_shake = wall_shake.max(0.08);
                     events |= 2;
                 }
             }
         } else if lateral.abs() > half_width + 0.55 {
-            is_drifting = false;
+            drift_dir = 0.0;
+            drift_charge = 0.0;
             events |= 4;
         }
 
-        // Visual tilt
-        let lat_norm = (lat_vel / max_lat).clamp(-1.0, 1.0);
-        let t_roll = -steer * (if is_drifting { 0.42 } else { 0.30 }) - lat_norm * 0.16;
-        let t_yaw = if is_drifting {
-            -steer * 0.44 - lat_norm * 0.12
+        // Expressive arcade visual tilt (nose points aggressively into drift!)
+        let lat_norm = (lat_vel / 28.0).clamp(-1.0, 1.0);
+        let t_roll = if is_drifting {
+            -drift_dir * 0.36 - steer_smooth * 0.16
         } else {
-            -steer * 0.16 - lat_norm * 0.08
+            -steer_smooth * 0.32 - lat_norm * 0.14
         };
-        v_roll += (t_roll - v_roll) * (1.0 - (-12.0 * dt).exp());
-        v_pitch += (pitch_target - v_pitch) * (1.0 - (-9.0 * dt).exp());
-        v_yaw += (t_yaw - v_yaw) * (1.0 - (-12.0 * dt).exp());
+        let t_yaw = if is_drifting {
+            -drift_dir * 0.48 - steer_smooth * 0.14
+        } else {
+            -steer_smooth * 0.18 - lat_norm * 0.08
+        };
+        v_roll += (t_roll - v_roll) * (1.0 - (-13.0 * dt).exp());
+        v_pitch += (pitch_target - v_pitch) * (1.0 - (-10.0 * dt).exp());
+        v_yaw += (t_yaw - v_yaw) * (1.0 - (-13.0 * dt).exp());
 
         // Advance spline t
         t = (t + (world_speed * dt) / track_length) % 1.0;
@@ -440,11 +501,12 @@ pub extern "C" fn step_player_physics(
         PLAYER_STATE[4] = boost_meter;
         PLAYER_STATE[5] = boost_timer;
         PLAYER_STATE[6] = drift_charge;
-        PLAYER_STATE[7] = if is_drifting { 1.0 } else { 0.0 };
-        PLAYER_STATE[8] = wall_shake;
+        PLAYER_STATE[7] = drift_dir;
+        PLAYER_STATE[8] = steer_smooth;
         PLAYER_STATE[9] = v_roll;
         PLAYER_STATE[10] = v_pitch;
         PLAYER_STATE[11] = v_yaw;
         PLAYER_STATE[12] = events as f32;
+        PLAYER_STATE[13] = drift_tier;
     }
 }

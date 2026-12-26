@@ -100,6 +100,21 @@
       display: flex; flex-direction: column; align-items: center; gap: 6px;
       pointer-events: none; z-index: 18;
     }
+    #corner-cue {
+      position: fixed; left: 50%; top: 14%; transform: translateX(-50%);
+      font-size: 16px; font-weight: 900; font-style: italic; letter-spacing: 3px;
+      padding: 5px 18px; background: rgba(6, 12, 28, 0.82);
+      border: 1px solid rgba(255, 190, 0, 0.7); color: #ffd447;
+      text-shadow: 0 0 10px rgba(255, 190, 0, 0.8);
+      pointer-events: none; z-index: 17; opacity: 0;
+      transition: opacity 0.14s ease;
+      clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+    }
+    #corner-cue.show { opacity: 1; }
+    #corner-cue.danger {
+      border-color: rgba(255, 45, 110, 0.85); color: #ff477e;
+      text-shadow: 0 0 12px rgba(255, 45, 110, 0.9);
+    }
     .toast {
       font-size: 18px; font-weight: 900; font-style: italic; letter-spacing: 2.5px;
       padding: 5px 16px; border-radius: 2px;
@@ -333,6 +348,7 @@
   </div>
 
   <div id="countdown">3</div>
+  <div id="corner-cue">◄◄ SHARP LEFT</div>
   <div id="toast-container"></div>
 
   <div id="touch-controls">
@@ -2149,6 +2165,9 @@
         r.boostMeter = 50;
         r.boostTimer = 0;
         r.driftCharge = 0;
+        r.driftDir = 0;
+        r.driftTier = 0;
+        r.steerSmooth = 0;
         r.isDrifting = false;
         r.wallHitShake = 0;
         r.wallToastCooldown = 0;
@@ -2161,6 +2180,7 @@
         r.nearMissCooldown = 0;
         r.root.visible = true;
         r.shadow.visible = true;
+        r.visualPivot.scale.set(1, 1, 1);
       });
       trailLeft.history.length = 0;
       trailRight.history.length = 0;
@@ -2170,6 +2190,7 @@
       elBestLap.textContent = 'BEST --:--.--';
       elLap.textContent = '1';
       elRaceTime.textContent = '00:00.00';
+      gameFeel.reset();
       updateRacerTransforms(0, 0);
       snapCameraToPlayer();
     }
@@ -2179,7 +2200,10 @@
       player.fallTimer = 0;
       player.lateral = 0;
       player.latVel = 0;
-      player.heading = 0;
+      player.driftDir = 0;
+      player.driftCharge = 0;
+      player.driftTier = 0;
+      player.steerSmooth = 0;
       player.speedKmh = Math.max(player.speedKmh * 0.5, 180);
       player.visualRoll = 0;
       player.visualPitch = 0;
@@ -2189,6 +2213,78 @@
       player.shadow.visible = true;
       showToast('TRACK RESET', '#00f6ff');
     }
+
+    // =========================================================================
+    // 14B. KINESTHETIC GAME FEEL RIG (threejs-gameplay-systems/game-feel.md)
+    // =========================================================================
+    const elCornerCue = document.getElementById('corner-cue');
+    function easeOutBack(t) {
+      const c1 = 1.70158, c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+    function pseudoNoise(t, seed) {
+      const x = Math.sin(t * 12.9898 + seed * 78.233) * 43758.5453;
+      return (x - Math.floor(x)) * 2 - 1;
+    }
+
+    const gameFeel = {
+      trauma: 0,
+      fovPunch: 0,
+      timeScale: 1,
+      hitstopLeft: 0,
+      squashElapsed: 1,
+      squashDur: 0.18,
+      squashZ: 1,
+      squashX: 1,
+      reset() {
+        this.trauma = 0; this.fovPunch = 0; this.timeScale = 1; this.hitstopLeft = 0;
+        this.squashElapsed = 1;
+        if (elCornerCue) elCornerCue.classList.remove('show', 'danger');
+      },
+      addTrauma(amount) {
+        this.trauma = Math.min(1.0, this.trauma + amount);
+      },
+      punchFov(deg) {
+        this.fovPunch = Math.min(10, this.fovPunch + deg);
+      },
+      hitstop(ms, scale = 0.08) {
+        this.hitstopLeft = Math.max(this.hitstopLeft, ms / 1000);
+        this.timeScale = scale;
+      },
+      triggerSquash(scaleZ, scaleX, dur = 0.18) {
+        this.squashZ = scaleZ;
+        this.squashX = scaleX;
+        this.squashDur = dur;
+        this.squashElapsed = 0;
+      },
+      punchHud(el) {
+        if (el && el.animate) {
+          el.animate([{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 130, easing: 'ease-out' });
+        }
+      },
+      update(realDt, elapsed) {
+        // Hitstop decays in real time so camera/feedback stays live
+        if (this.hitstopLeft > 0) {
+          this.hitstopLeft -= realDt;
+          if (this.hitstopLeft <= 0) this.timeScale = 1;
+        }
+        this.trauma = Math.max(0, this.trauma - 1.55 * realDt);
+        this.fovPunch *= Math.exp(-realDt / 0.20);
+        if (this.fovPunch < 0.01) this.fovPunch = 0;
+
+        // Volume-preserving squash-and-stretch on player car
+        if (this.squashElapsed < this.squashDur) {
+          this.squashElapsed = Math.min(this.squashDur, this.squashElapsed + realDt);
+          const k = easeOutBack(this.squashElapsed / this.squashDur);
+          const sz = this.squashZ + (1 - this.squashZ) * k;
+          const sx = this.squashX + (1 - this.squashX) * k;
+          const sy = 1 / Math.sqrt(Math.max(0.5, sz * sx));
+          player.visualPivot.scale.set(sx, sy, sz);
+        } else {
+          player.visualPivot.scale.set(1, 1, 1);
+        }
+      }
+    };
 
     function startRace() {
       audio.init();
@@ -2203,7 +2299,7 @@
     elBtnStart.addEventListener('click', startRace);
 
     // =========================================================================
-    // 15. NORMAL-ALIGNED CHASE CAMERA (NEVER CLIPS TRACK, ROLLS IN LOOPS)
+    // 15. NORMAL-ALIGNED CHASE CAMERA (YAW-SWING + TRAUMA^2 SHAKE + FOV PUNCH)
     // =========================================================================
     const camPosSmooth = new THREE.Vector3();
     const camQuatSmooth = new THREE.Quaternion();
@@ -2212,10 +2308,12 @@
     const _camLookMat = new THREE.Matrix4();
     const _camTargetQuat = new THREE.Quaternion();
     let camLatSmooth = 0;
+    let camSwingSmooth = 0;
 
     function snapCameraToPlayer() {
       sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
       camLatSmooth = player.lateral;
+      camSwingSmooth = 0;
       const carPos = _sPos.clone().addScaledVector(_sBin, player.lateral).addScaledVector(_sNorm, HOVER_BASE);
       camPosSmooth.copy(carPos).addScaledVector(_sTan, -9.2).addScaledVector(_sNorm, 3.6);
       _camLookAt.copy(carPos).addScaledVector(_sTan, 18.0).addScaledVector(_sNorm, 1.2);
@@ -2227,7 +2325,6 @@
 
     function updateCamera(dt, elapsed) {
       if (player.isFalling) {
-        // Dramatic camera watching the car plunge off the open edge before respawn!
         _camLookMat.lookAt(camera.position, player.fallPos, player.worldNorm);
         _camTargetQuat.setFromRotationMatrix(_camLookMat);
         camQuatSmooth.slerp(_camTargetQuat, 1 - Math.exp(-8 * dt));
@@ -2238,30 +2335,30 @@
       const speedNorm = Math.min(1, player.speedKmh / MAX_BOOST_KMH);
       const isBoosting = player.boostTimer > 0;
 
-      // Dynamic FOV: 70 -> 95 at max speed
-      const targetFov = 70 + speedNorm * 19 + (isBoosting ? 5.5 : 0);
-      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-7.0 * dt));
+      // Dynamic FOV: 70 -> 92 + additive FOV punch on boost/turbo!
+      const targetFov = 70 + speedNorm * 18 + (isBoosting ? 4.0 : 0) + gameFeel.fovPunch;
+      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8.5 * dt));
       camera.updateProjectionMatrix();
 
-      // Keep camera closer to track centerline so steering visibly sweeps the car across the screen!
-      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-3.8 * dt));
+      // Camera tracks lane loosely + swings opposite steering/drift so carving corners feels 3D & tactile!
+      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-4.0 * dt));
+      const targetSwing = (player.driftDir !== 0 ? -player.driftDir * 2.2 : -player.steerSmooth * 1.15);
+      camSwingSmooth += (targetSwing - camSwingSmooth) * (1 - Math.exp(-6.5 * dt));
       sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
 
-      // Target camera position behind player, aligned to track normal
-      const followDist = 9.0 + speedNorm * 1.5 - (isBoosting ? 0.45 : 0);
-      const followHeight = 3.45 + speedNorm * 0.35;
-      const camAnchorLat = camLatSmooth * 0.28;
+      const followDist = 8.9 + speedNorm * 1.4 - (isBoosting ? 0.55 : 0);
+      const followHeight = 3.35 + speedNorm * 0.35;
+      const camAnchorLat = camLatSmooth * 0.32 + camSwingSmooth;
 
       _camTargetPos.copy(_sPos)
         .addScaledVector(_sBin, camAnchorLat)
         .addScaledVector(_sTan, -followDist)
         .addScaledVector(_sNorm, HOVER_BASE + followHeight);
 
-      // Smooth frame-rate-independent damping
-      const posLerp = 1 - Math.exp(-11.0 * dt);
+      const posLerp = 1 - Math.exp(-11.5 * dt);
       camPosSmooth.lerp(_camTargetPos, posLerp);
 
-      // Anti-clipping guarantee: never let camera drop below track plane clearance
+      // Anti-clipping guarantee
       sampleTrack(player.t - followDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
       const rel = camPosSmooth.clone().sub(_sPos);
       const heightAboveTrack = rel.dot(_sNorm);
@@ -2270,33 +2367,32 @@
         camPosSmooth.addScaledVector(_sNorm, minClearance - heightAboveTrack);
       }
 
-      // Look-ahead down the track so left/right lane positioning is unmistakably clear
-      const lookAheadT = player.t + 24 / TRACK_LENGTH;
+      // Look-ahead into the corner so apexes & open drop-offs are always readable
+      const lookAheadT = player.t + 26 / TRACK_LENGTH;
       sampleTrack(lookAheadT, _sPos, _sTan, _sNorm, _sBin);
       _camLookAt.copy(_sPos)
-        .addScaledVector(_sBin, camLatSmooth * 0.22)
+        .addScaledVector(_sBin, camLatSmooth * 0.26 - camSwingSmooth * 0.45)
         .addScaledVector(_sNorm, 1.45);
 
       _camLookMat.lookAt(camPosSmooth, _camLookAt, player.worldNorm);
       _camTargetQuat.setFromRotationMatrix(_camLookMat);
 
-      const rotLerp = 1 - Math.exp(-9.5 * dt);
+      const rotLerp = 1 - Math.exp(-10.0 * dt);
       camQuatSmooth.slerp(_camTargetQuat, rotLerp);
 
       camera.position.copy(camPosSmooth);
       camera.quaternion.copy(camQuatSmooth);
 
-      // Subtle high-speed camera shake + tactile wall-impact shake
-      const shakeMag = (speedNorm * speedNorm * 0.065) + (isBoosting ? 0.11 : 0) + player.wallHitShake;
-      if (shakeMag > 0.005 && raceState === 'RACING') {
-        const sx = (Math.sin(elapsed * 57) + Math.cos(elapsed * 89)) * 0.5 * shakeMag;
-        const sy = (Math.cos(elapsed * 63) + Math.sin(elapsed * 97)) * 0.5 * shakeMag;
-        camera.position.addScaledVector(player.worldBin, sx);
-        camera.position.addScaledVector(player.worldNorm, sy);
+      // Trauma² event-driven screenshake (zero constant nausea shake!)
+      if (gameFeel.trauma > 0.001 && raceState === 'RACING') {
+        const shake = gameFeel.trauma * gameFeel.trauma;
+        const freq = elapsed * 34;
+        camera.position.addScaledVector(player.worldBin, 0.55 * shake * pseudoNoise(freq, 1));
+        camera.position.addScaledVector(player.worldNorm, 0.55 * shake * pseudoNoise(freq, 2));
       }
 
-      // Chromatic aberration ramps smoothly on boost & extreme speed
-      const targetAberration = 0.001 + speedNorm * 0.0018 + (isBoosting ? 0.0085 : 0) + player.wallHitShake * 0.015;
+      // Chromatic aberration on boost & heavy trauma
+      const targetAberration = 0.001 + speedNorm * 0.0015 + (isBoosting ? 0.008 : 0) + gameFeel.trauma * 0.012;
       cinematicPass.uniforms.uAberration.value +=
         (targetAberration - cinematicPass.uniforms.uAberration.value) * (1 - Math.exp(-9 * dt));
     }
@@ -2453,8 +2549,8 @@
           ps[4] = player.boostMeter;
           ps[5] = player.boostTimer;
           ps[6] = player.driftCharge;
-          ps[7] = player.isDrifting ? 1 : 0;
-          ps[8] = player.wallHitShake;
+          ps[7] = player.driftDir;
+          ps[8] = player.steerSmooth;
           ps[9] = player.visualRoll;
           ps[10] = player.visualPitch;
           ps[11] = player.visualYaw;
@@ -2475,24 +2571,75 @@
           player.boostMeter = ps[4];
           player.boostTimer = ps[5];
           player.driftCharge = ps[6];
-          player.isDrifting = ps[7] > 0.5;
-          player.wallHitShake = ps[8];
+          player.driftDir = ps[7];
+          player.steerSmooth = ps[8];
+          player.isDrifting = Math.abs(player.driftDir) > 0.5;
+          player.driftTier = ps[13] | 0;
           player.visualRoll = ps[9];
           player.visualPitch = ps[10];
           player.visualYaw = ps[11];
+
+          // 3-Tier Drift Charge HUD indicator
           elDriftInd.classList.toggle('active', player.isDrifting);
+          if (player.isDrifting) {
+            const tierLabels = ['DRIFTING', 'MINI TURBO (T1)', 'SUPER TURBO (T2)', 'ULTRA TURBO (T3)!'];
+            const tierColors = ['#9ef7ff', '#00f6ff', '#ffb800', '#ff2eb9'];
+            elDriftInd.textContent = tierLabels[player.driftTier] || 'DRIFTING';
+            elDriftInd.style.color = tierColors[player.driftTier] || '#ffe600';
+          } else {
+            elDriftInd.textContent = 'DRIFT CHARGE';
+            elDriftInd.style.color = '#ffe600';
+          }
 
           const ev = ps[12] | 0;
-          if (ev & 16) { audio.playBoost(); showToast('PLASMA BOOST!', '#ff47d1'); }
-          if (ev & 8)  { audio.playBoost(); showToast('DRIFT TURBO!', '#ffe600'); }
+          if (ev & 128) {
+            // Tactile drift-entry squash & light trauma
+            gameFeel.triggerSquash(0.92, 1.12, 0.14);
+            gameFeel.addTrauma(0.14);
+            audio.playBeep(320, 0.08, 'triangle', 0.22);
+          }
+          if (ev & 16) {
+            audio.playBoost();
+            gameFeel.punchFov(6.0);
+            gameFeel.addTrauma(0.24);
+            gameFeel.triggerSquash(1.16, 0.90, 0.22);
+            gameFeel.punchHud(elSpeed);
+            showToast('PLASMA BOOST!', '#ff47d1');
+          }
+          if (ev & 64) {
+            audio.playBoost();
+            gameFeel.punchFov(8.0);
+            gameFeel.addTrauma(0.32);
+            gameFeel.triggerSquash(1.20, 0.88, 0.24);
+            gameFeel.punchHud(elSpeed);
+            showToast('ULTRA DRIFT TURBO!!', '#ff2eb9');
+          } else if (ev & 32) {
+            audio.playBoost();
+            gameFeel.punchFov(6.0);
+            gameFeel.addTrauma(0.22);
+            gameFeel.triggerSquash(1.15, 0.91, 0.20);
+            gameFeel.punchHud(elSpeed);
+            showToast('SUPER DRIFT TURBO!', '#ffb800');
+          } else if (ev & 8) {
+            audio.playBoost();
+            gameFeel.punchFov(4.2);
+            gameFeel.addTrauma(0.16);
+            gameFeel.triggerSquash(1.11, 0.94, 0.16);
+            gameFeel.punchHud(elSpeed);
+            showToast('MINI DRIFT TURBO!', '#00f6ff');
+          }
           if (ev & 1) {
-            spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 14);
+            spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 16);
             audio.playWallHit();
+            gameFeel.hitstop(55, 0.08);
+            gameFeel.addTrauma(0.45);
+            gameFeel.triggerSquash(0.92, 0.84, 0.18);
             if (player.wallToastCooldown <= 0) {
               showToast('WALL IMPACT -SPEED', '#ff3b5c');
               player.wallToastCooldown = 0.9;
             }
           } else if (ev & 2) {
+            gameFeel.addTrauma(0.12);
             spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
           }
           if (ev & 4) {
@@ -2500,12 +2647,14 @@
             player.isFalling = true;
             player.fallTimer = 1.15;
             player.isDrifting = false;
+            player.driftDir = 0;
             elDriftInd.classList.remove('active');
             player.fallPos.copy(player.worldPos);
             player.fallVel
               .copy(player.worldTan).multiplyScalar(worldSpeed * 0.65)
               .addScaledVector(player.worldBin, player.latVel * 0.85)
               .addScaledVector(player.worldNorm, -8);
+            gameFeel.addTrauma(0.55);
             audio.playFall();
             showToast('OFF TRACK! RESPAWNING...', '#ff2e63');
           }
@@ -2905,9 +3054,39 @@
       flowShaderUniforms.uTime.value = elapsed;
       cinematicPass.uniforms.uTime.value = elapsed;
 
-      updateGameplay(dt, elapsed);
-      updateFlyingTraffic(dt);
+      // Real-time gameFeel update (hitstop, trauma decay, FOV punch, squash-stretch)
+      gameFeel.update(dt, elapsed);
+      const gameplayDt = dt * gameFeel.timeScale;
+
+      updateGameplay(gameplayDt, elapsed);
+      updateFlyingTraffic(gameplayDt);
       updateSparks(dt);
+
+      // Corner & Open-Edge Telegraphing Cue (~1.1s ahead on spline)
+      if (raceState === 'RACING' && !player.isFalling && elCornerCue) {
+        const lookDist = Math.max(55, player.speedKmh * KMH_TO_UNITS * 1.15);
+        const tAhead1 = player.t + lookDist / TRACK_LENGTH;
+        const tAhead2 = player.t + (lookDist + 16) / TRACK_LENGTH;
+        sampleTrack(tAhead1, _sPos, _sTan, _sNorm, _sBin);
+        const b1 = _sBin.clone();
+        sampleTrack(tAhead2, _sPos, _sTan, _sNorm, _sBin);
+        const upcomingTurn = _sTan.dot(b1) / 16;
+        const openAhead = !hasBarrier(tAhead1);
+
+        if (Math.abs(upcomingTurn) > 0.011) {
+          const dirTxt = upcomingTurn > 0 ? 'SHARP RIGHT ►►' : '◄◄ SHARP LEFT';
+          elCornerCue.textContent = openAhead ? `⚠ ${dirTxt} // NO RAILS` : dirTxt;
+          elCornerCue.classList.add('show');
+          elCornerCue.classList.toggle('danger', openAhead);
+        } else if (openAhead && hasBarrier(player.t)) {
+          elCornerCue.textContent = '⚠ NO BARRIERS AHEAD';
+          elCornerCue.classList.add('show', 'danger');
+        } else {
+          elCornerCue.classList.remove('show', 'danger');
+        }
+      } else if (elCornerCue) {
+        elCornerCue.classList.remove('show', 'danger');
+      }
 
       const speedNorm = Math.min(1, player.speedKmh / MAX_BOOST_KMH);
       const isBoosting = player.boostTimer > 0 && !player.isFalling;
