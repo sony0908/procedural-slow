@@ -356,9 +356,11 @@ pub extern "C" fn step_player_physics(
             speed_kmh -= 155.0 * dt;
         }
 
-        // Silky steering wheel smoothing (no harsh digital snapping!)
-        let steer_resp = if steer.abs() > 0.01 { 11.0 } else { 9.0 };
+        // Smooth, weighted steering wheel response (eliminates twitchy over-sensitivity!)
+        let steer_resp = if steer.abs() > 0.01 { 5.8 } else { 6.8 };
         steer_smooth += (steer - steer_smooth) * (1.0 - (-steer_resp * dt).exp());
+        // Progressive curve: gentle micro-corrections on light taps, confident carve on sustained hold
+        let steer_shaped = steer_smooth * (0.42 + 0.58 * steer_smooth.abs());
 
         // --- FLUID DRIFT-LOCK WITH 3-TIER TURBO ---
         let can_drift = drift_held != 0 && speed_kmh > 175.0;
@@ -415,26 +417,25 @@ pub extern "C" fn step_player_physics(
         let turn_rate = (ahead[3] * cur[9] + ahead[4] * cur[10] + ahead[5] * cur[11]) / 12.0;
 
         let world_speed = speed_kmh * kmh_to_units;
-        let speed_factor = (speed_kmh / 160.0).clamp(0.15, 1.0);
+        let speed_factor = (speed_kmh / 180.0).clamp(0.18, 1.0);
 
-        // --- REAL CONTINUOUS ARCADE STEERING (NO STEP-LIKE LANE JUMPS, NO AUTO-CENTERING!) ---
-        // Steering rotates the car's heading angle; releasing keeps gliding smoothly along that arc!
-        let turn_authority = if is_drifting { 1.95 } else { 1.48 };
-        let max_angle = if is_drifting { 0.68 } else { 0.54 };
+        // --- CALM, WEIGHTED CONTINUOUS ARCADE STEERING (PRECISE & CONTROLLABLE!) ---
+        let turn_authority = if is_drifting { 1.15 } else { 0.78 };
+        let max_angle = if is_drifting { 0.46 } else { 0.32 };
 
-        car_angle += steer_smooth * turn_authority * speed_factor * dt;
+        car_angle += steer_shaped * turn_authority * speed_factor * dt;
 
         // If drifting, maintain a smooth base drift carve that you can tighten or widen with steer
         if is_drifting {
-            let drift_bias = drift_dir * 0.28;
-            car_angle += (drift_bias - car_angle) * (1.0 - (-1.4 * dt).exp());
+            let drift_bias = drift_dir * 0.22;
+            car_angle += (drift_bias - car_angle) * (1.0 - (-1.6 * dt).exp());
         } else if steer.abs() < 0.05 {
-            // Very gentle natural aerodynamic stability (0.45/s) — car KEEPS curving fluidly where you aimed it!
-            car_angle *= (-0.45 * dt).exp();
+            // Natural aerodynamic self-stabilization (1.15/s) — never snaps to center of track, just straightens heading smoothly!
+            car_angle *= (-1.15 * dt).exp();
         }
 
-        // Road curves underneath the car: you must genuinely steer into corners to follow the road!
-        car_angle -= turn_rate * world_speed * 0.88 * dt;
+        // Road curves underneath the car: balanced so corners feel readable and rewarding
+        car_angle -= turn_rate * world_speed * 0.72 * dt;
         car_angle = car_angle.clamp(-max_angle, max_angle);
 
         // True forward-vector projection onto track (lateral = sin(angle) * speed, forward = cos(angle) * speed)
@@ -457,15 +458,15 @@ pub extern "C" fn step_player_physics(
                     speed_kmh = (speed_kmh * loss).max(95.0);
                     boost_timer *= 0.2;
                     // Smooth deflection off the rail
-                    car_angle = -wall_sign * (car_angle.abs() * 0.45).clamp(0.08, 0.22);
+                    car_angle = -wall_sign * (car_angle.abs() * 0.40).clamp(0.06, 0.16);
                     drift_dir = 0.0;
                     drift_charge = 0.0;
                     events |= 1;
                 } else {
                     if (car_angle >= 0.0) == (wall_sign >= 0.0) {
-                        car_angle *= 0.5;
+                        car_angle *= 0.45;
                     }
-                    speed_kmh = (speed_kmh - 270.0 * dt).max(100.0);
+                    speed_kmh = (speed_kmh - 240.0 * dt).max(100.0);
                     events |= 2;
                 }
             }
@@ -476,13 +477,13 @@ pub extern "C" fn step_player_physics(
         }
 
         // Visual orientation matches the actual car_angle so nose points EXACTLY where you're driving!
-        let extra_drift_yaw = if is_drifting { -drift_dir * 0.24 } else { 0.0 };
+        let extra_drift_yaw = if is_drifting { -drift_dir * 0.20 } else { 0.0 };
         let t_yaw = -car_angle * 1.15 + extra_drift_yaw;
-        let t_roll = -steer_smooth * (if is_drifting { 0.34 } else { 0.24 }) - car_angle * 0.22;
+        let t_roll = -steer_smooth * (if is_drifting { 0.28 } else { 0.20 }) - car_angle * 0.20;
 
-        v_roll += (t_roll - v_roll) * (1.0 - (-10.0 * dt).exp());
-        v_pitch += (pitch_target - v_pitch) * (1.0 - (-9.0 * dt).exp());
-        v_yaw += (t_yaw - v_yaw) * (1.0 - (-12.0 * dt).exp());
+        v_roll += (t_roll - v_roll) * (1.0 - (-8.5 * dt).exp());
+        v_pitch += (pitch_target - v_pitch) * (1.0 - (-8.5 * dt).exp());
+        v_yaw += (t_yaw - v_yaw) * (1.0 - (-10.0 * dt).exp());
 
         // Advance spline t along forward component
         t = (t + (fwd_vel * dt) / track_length) % 1.0;

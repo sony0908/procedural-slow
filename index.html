@@ -499,15 +499,39 @@
     const cinematicPass = new ShaderPass(CinematicShader);
     composer.addPass(cinematicPass);
 
-    // Graphics Quality Modes: FAST (direct render, 0 post-FX overhead) -> BLOOM (half-res bloom) -> ULTRA
+    // Zero-WebGL-cost procedural noise grain overlay (adds tactile detail & masks adaptive resolution at 0 ms GPU cost)
+    (function addProceduralGrainOverlay() {
+      const s = 128;
+      const c = document.createElement('canvas');
+      c.width = s; c.height = s;
+      const ctx = c.getContext('2d');
+      const img = ctx.createImageData(s, s);
+      const d = img.data;
+      let seed = 1337;
+      for (let i = 0; i < d.length; i += 4) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+        const v = (seed >>> 24) & 255;
+        d[i] = d[i + 1] = d[i + 2] = v;
+        d[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      const div = document.createElement('div');
+      div.id = 'procedural-grain';
+      div.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:5;opacity:0.045;mix-blend-mode:overlay;background-image:url(${c.toDataURL()});background-repeat:repeat;`;
+      document.body.appendChild(div);
+    })();
+
+    // Graphics Quality Modes: FAST (direct render + adaptive res for locked 60 FPS) -> BLOOM -> ULTRA
     const GFX_MODES = ['FAST', 'BLOOM', 'ULTRA'];
-    let gfxModeIdx = 0; // Default FAST for maximum smoothness & crisp look
+    let gfxModeIdx = 0; // Default FAST prioritizing fluidity & 60 FPS
+    let dynamicResScale = 1.0;
     const elBtnGfx = document.getElementById('btn-gfx');
     function applyGfxMode() {
       const mode = GFX_MODES[gfxModeIdx];
       elBtnGfx.textContent = `GFX: ${mode}`;
       const dpr = window.devicePixelRatio || 1;
-      const targetPr = mode === 'FAST' ? Math.min(dpr, 1.15) : (mode === 'BLOOM' ? Math.min(dpr, 1.25) : Math.min(dpr, 1.5));
+      const basePr = mode === 'FAST' ? Math.min(dpr, 1.0) : (mode === 'BLOOM' ? Math.min(dpr, 1.2) : Math.min(dpr, 1.4));
+      const targetPr = mode === 'FAST' ? Math.max(0.72, basePr * dynamicResScale) : basePr;
       renderer.setPixelRatio(targetPr);
       renderer.setSize(window.innerWidth, window.innerHeight);
       composer.setSize(window.innerWidth, window.innerHeight);
@@ -521,6 +545,7 @@
     applyGfxMode();
     elBtnGfx.addEventListener('click', () => {
       gfxModeIdx = (gfxModeIdx + 1) % GFX_MODES.length;
+      dynamicResScale = 1.0;
       applyGfxMode();
     });
 
@@ -750,100 +775,207 @@
     }
 
     // =========================================================================
-    // 4. PROCEDURAL WIPEOUT PEARL-WHITE / BRUSHED TITANIUM SKYWAY TEXTURES (1024x1024)
+    // 4. PROCEDURAL NOISE & TACTILE WIPEOUT TITANIUM-COMPOSITE TRACK TEXTURES (512x512)
     // =========================================================================
+    // Fast deterministic tileable 2D value-noise + fBM for rich tactile surfaces at high FPS
+    function hash2i(ix, iy, period) {
+      const x = ((ix % period) + period) % period;
+      const y = ((iy % period) + period) % period;
+      let h = (x * 374761393 + y * 668265263) | 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+    }
+    function tileNoise(u, v, freq) {
+      const fx = u * freq;
+      const fy = v * freq;
+      const ix = Math.floor(fx);
+      const iy = Math.floor(fy);
+      const tx = fx - ix;
+      const ty = fy - iy;
+      const sx = tx * tx * (3 - 2 * tx);
+      const sy = ty * ty * (3 - 2 * ty);
+      const a = hash2i(ix, iy, freq);
+      const b = hash2i(ix + 1, iy, freq);
+      const c = hash2i(ix, iy + 1, freq);
+      const d = hash2i(ix + 1, iy + 1, freq);
+      return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+    }
+    function tileFbm(u, v, baseFreq) {
+      return tileNoise(u, v, baseFreq) * 0.52
+           + tileNoise(u, v, baseFreq * 2) * 0.30
+           + tileNoise(u, v, baseFreq * 4) * 0.18;
+    }
+
+    // Shared lightweight procedural brushed-metal noise map for rails, hull & pylons (high detail, zero PBR cost)
+    function createMetalNoiseTexture() {
+      const s = 128;
+      const c = document.createElement('canvas');
+      c.width = s; c.height = s;
+      const ctx = c.getContext('2d');
+      const img = ctx.createImageData(s, s);
+      const d = img.data;
+      for (let y = 0; y < s; y++) {
+        for (let x = 0; x < s; x++) {
+          const u = x / s, v = y / s;
+          const n = tileFbm(u, v, 8) * 0.55 + tileNoise(u * 2, v * 0.5, 16) * 0.45;
+          const g = Math.max(0, Math.min(255, Math.round(165 + (n - 0.5) * 95)));
+          const i = (y * s + x) * 4;
+          d[i] = g; d[i + 1] = Math.min(255, g + 4); d[i + 2] = Math.min(255, g + 10); d[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(4, 120);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+    const metalNoiseTex = createMetalNoiseTexture();
+
     function createTrackTextures() {
-      const size = 1024;
-
-      // 1) ALBEDO: crisp off-white / silver-titanium modular track panels + twin dark center rails
+      const size = 512;
       const cCol = document.createElement('canvas');
-      cCol.width = size; cCol.height = size;
-      const ctx = cCol.getContext('2d');
-      ctx.fillStyle = '#d7dee8';
-      ctx.fillRect(0, 0, size, size);
-
-      // Subtle brushed titanium panel shading & tonal variation
-      for (let y = 0; y < size; y += 128) {
-        ctx.fillStyle = (y / 128) % 2 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(130,145,165,0.12)';
-        ctx.fillRect(0, y, size, 128);
-      }
-      for (let i = 0; i < 14000; i++) {
-        const x = Math.random() * size;
-        const y = Math.random() * size;
-        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(90,105,125,0.14)';
-        ctx.fillRect(x, y, 1.5, 8 + Math.random() * 16);
-      }
-
-      // Crisp dark-graphite technical cross-panel joints & recessed architectural slots
-      for (let y = 0; y < size; y += 128) {
-        ctx.fillStyle = '#3d4756';
-        ctx.fillRect(0, y, size, 6);
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
-        ctx.fillRect(0, y + 6, size, 2);
-        // Sculpted tech tick marks along the outer lanes (like the reference artwork!)
-        ctx.fillStyle = '#536073';
-        ctx.fillRect(88, y + 28, 86, 12);
-        ctx.fillRect(size - 174, y + 28, 86, 12);
-        ctx.fillRect(108, y + 76, 48, 8);
-        ctx.fillRect(size - 156, y + 76, 48, 8);
-      }
-
-      // Outer dark-titanium mechanical shoulder channels
-      ctx.fillStyle = '#475364';
-      ctx.fillRect(0, 0, 56, size);
-      ctx.fillRect(size - 56, 0, 56, size);
-      ctx.fillStyle = '#252d38';
-      for (let y = 8; y < size; y += 32) {
-        ctx.fillRect(10, y, 32, 14);
-        ctx.fillRect(size - 42, y, 32, 14);
-      }
-
-      // Signature WipEout twin dark-graphite recessed center guide tracks!
-      ctx.fillStyle = '#2d3644';
-      ctx.fillRect(size * 0.5 - 32, 0, 14, size);
-      ctx.fillRect(size * 0.5 + 18, 0, 14, size);
-      ctx.fillStyle = '#738296';
-      ctx.fillRect(size * 0.5 - 12, 0, 24, size);
-      ctx.fillStyle = '#eef4fa';
-      ctx.fillRect(size * 0.5 - 4, 0, 8, size);
-
-      // Subtle inner lane divider lines
-      ctx.fillStyle = 'rgba(55, 68, 86, 0.55)';
-      ctx.fillRect(size * 0.24, 0, 5, size);
-      ctx.fillRect(size * 0.76, 0, 5, size);
-
-      // 2) DEDICATED BUMP HEIGHTMAP: crisp panel seams, center rail grooves & side ribs
       const cBump = document.createElement('canvas');
-      cBump.width = size; cBump.height = size;
+      const cRough = document.createElement('canvas');
+      cCol.width = cBump.width = cRough.width = size;
+      cCol.height = cBump.height = cRough.height = size;
+
+      const ctx = cCol.getContext('2d');
       const bCtx = cBump.getContext('2d');
-      bCtx.fillStyle = '#a0a0a0';
-      bCtx.fillRect(0, 0, size, size);
-      bCtx.fillStyle = '#181818';
-      for (let y = 0; y < size; y += 128) bCtx.fillRect(0, y, size, 7);
-      bCtx.fillRect(size * 0.5 - 32, 0, 14, size);
-      bCtx.fillRect(size * 0.5 + 18, 0, 14, size);
-      for (let y = 8; y < size; y += 32) {
-        bCtx.fillRect(10, y, 32, 14);
-        bCtx.fillRect(size - 42, y, 32, 14);
+      const rCtx = cRough.getContext('2d');
+
+      const colImg = ctx.createImageData(size, size);
+      const bumpImg = bCtx.createImageData(size, size);
+      const roughImg = rCtx.createImageData(size, size);
+      const cd = colImg.data;
+      const bd = bumpImg.data;
+      const rd = roughImg.data;
+
+      // Pixel-level procedural fBM composite-concrete + directional brushed titanium micro-grain
+      for (let y = 0; y < size; y++) {
+        const v = y / size;
+        const panelAlt = ((y >> 6) & 1) ? 5 : -5;
+        for (let x = 0; x < size; x++) {
+          const u = x / size;
+          // Coarse mottled concrete-composite variation + longitudinal hover-brushed streaks + crisp fine grit
+          const coarse = tileFbm(u, v, 8);
+          const streak = tileNoise(u, v * 0.25, 32);
+          const fine = hash2i(x, y, size);
+
+          // Subtle darker hover-scorch racing lanes around u=0.32 & u=0.68
+          const wearL = Math.exp(-Math.pow((u - 0.31) / 0.11, 2));
+          const wearR = Math.exp(-Math.pow((u - 0.69) / 0.11, 2));
+          const wear = (wearL + wearR) * 18;
+
+          const grain = (coarse - 0.5) * 40 + (streak - 0.5) * 28 + (fine - 0.5) * 22 + panelAlt - wear;
+          const baseR = Math.max(85, Math.min(242, Math.round(202 + grain)));
+          const baseG = Math.max(92, Math.min(246, Math.round(211 + grain)));
+          const baseB = Math.max(104, Math.min(252, Math.round(222 + grain)));
+
+          // Tactile micro-relief bump height (never flat!)
+          const bumpVal = Math.max(40, Math.min(245, Math.round(142 + (coarse - 0.5) * 65 + (streak - 0.5) * 48 + (fine - 0.5) * 52)));
+          // Varied roughness so sunlight sparkles across composite grain & brushed streaks
+          const roughVal = Math.max(55, Math.min(225, Math.round(132 + (coarse - 0.5) * 62 - wear * 1.4 + (fine - 0.5) * 32)));
+
+          const idx = (y * size + x) * 4;
+          cd[idx] = baseR; cd[idx + 1] = baseG; cd[idx + 2] = baseB; cd[idx + 3] = 255;
+          bd[idx] = bd[idx + 1] = bd[idx + 2] = bumpVal; bd[idx + 3] = 255;
+          rd[idx] = rd[idx + 1] = rd[idx + 2] = roughVal; rd[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(colImg, 0, 0);
+      bCtx.putImageData(bumpImg, 0, 0);
+      rCtx.putImageData(roughImg, 0, 0);
+
+      // Architectural WipEout cross-panel expansion joints, beveled seams & technical deck plates
+      for (let y = 0; y < size; y += 64) {
+        const major = (y % 128 === 0);
+        // Dark recessed expansion seam + sunlit catch highlight
+        ctx.fillStyle = major ? '#2b3442' : 'rgba(54, 65, 82, 0.72)';
+        ctx.fillRect(0, y, size, major ? 4 : 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.fillRect(0, y + (major ? 4 : 2), size, 2);
+
+        bCtx.fillStyle = major ? '#101010' : '#404040';
+        bCtx.fillRect(0, y, size, major ? 5 : 2);
+        bCtx.fillStyle = '#f2f2f2';
+        bCtx.fillRect(0, y + (major ? 5 : 2), size, 2);
+
+        if (major) {
+          // Sculpted tech vents & panel latches along outer lanes (matching the reference!)
+          ctx.fillStyle = '#475466';
+          ctx.fillRect(46, y + 18, 44, 7);
+          ctx.fillRect(size - 90, y + 18, 44, 7);
+          ctx.fillStyle = '#5c6b80';
+          ctx.fillRect(58, y + 40, 26, 5);
+          ctx.fillRect(size - 84, y + 40, 26, 5);
+
+          bCtx.fillStyle = '#1c1c1c';
+          bCtx.fillRect(46, y + 18, 44, 7);
+          bCtx.fillRect(size - 90, y + 18, 44, 7);
+          bCtx.fillRect(58, y + 40, 26, 5);
+          bCtx.fillRect(size - 84, y + 40, 26, 5);
+        }
       }
 
-      // 3) ROUGHNESS MAP: satin brushed titanium deck + glossier metallic center tracks
-      const cRough = document.createElement('canvas');
-      cRough.width = size; cRough.height = size;
-      const rCtx = cRough.getContext('2d');
-      rCtx.fillStyle = '#6c6c6c';
-      rCtx.fillRect(0, 0, size, size);
-      rCtx.fillStyle = '#2c2c2c';
-      rCtx.fillRect(size * 0.5 - 34, 0, 68, size);
-      rCtx.fillRect(0, 0, 56, size);
-      rCtx.fillRect(size - 56, 0, 56, size);
+      // Outer dark-titanium mechanical louvered shoulder rumble strips
+      ctx.fillStyle = '#3f4b5c';
+      ctx.fillRect(0, 0, 32, size);
+      ctx.fillRect(size - 32, 0, 32, size);
+      rCtx.fillStyle = '#383838';
+      rCtx.fillRect(0, 0, 32, size);
+      rCtx.fillRect(size - 32, 0, 32, size);
+      for (let y = 4; y < size; y += 16) {
+        ctx.fillStyle = '#1e2530';
+        ctx.fillRect(5, y, 20, 8);
+        ctx.fillRect(size - 25, y, 20, 8);
+        ctx.fillStyle = '#7e8da1';
+        ctx.fillRect(5, y + 8, 20, 2);
+        ctx.fillRect(size - 25, y + 8, 20, 2);
 
+        bCtx.fillStyle = '#0e0e0e';
+        bCtx.fillRect(5, y, 20, 8);
+        bCtx.fillRect(size - 25, y, 20, 8);
+      }
+
+      // Signature WipEout twin deep dark-graphite magnetic guide trenches with ribbed grating
+      ctx.fillStyle = '#242c38';
+      ctx.fillRect(size * 0.5 - 18, 0, 8, size);
+      ctx.fillRect(size * 0.5 + 10, 0, 8, size);
+      ctx.fillStyle = '#68788c';
+      ctx.fillRect(size * 0.5 - 8, 0, 16, size);
+      ctx.fillStyle = '#eef4fa';
+      ctx.fillRect(size * 0.5 - 2, 0, 4, size);
+
+      bCtx.fillStyle = '#121212';
+      bCtx.fillRect(size * 0.5 - 18, 0, 8, size);
+      bCtx.fillRect(size * 0.5 + 10, 0, 8, size);
+      for (let y = 0; y < size; y += 8) {
+        ctx.fillStyle = '#3b4657';
+        ctx.fillRect(size * 0.5 - 18, y, 8, 2);
+        ctx.fillRect(size * 0.5 + 10, y, 8, 2);
+        bCtx.fillStyle = '#606060';
+        bCtx.fillRect(size * 0.5 - 18, y, 8, 2);
+        bCtx.fillRect(size * 0.5 + 10, y, 8, 2);
+      }
+      rCtx.fillStyle = '#262626';
+      rCtx.fillRect(size * 0.5 - 20, 0, 40, size);
+
+      // Subtle dark inner lane seam lines
+      ctx.fillStyle = 'rgba(42, 54, 70, 0.58)';
+      ctx.fillRect(size * 0.24, 0, 3, size);
+      ctx.fillRect(size * 0.76, 0, 3, size);
+      bCtx.fillStyle = '#2c2c2c';
+      bCtx.fillRect(size * 0.24, 0, 3, size);
+      bCtx.fillRect(size * 0.76, 0, 3, size);
+
+      const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy() || 8);
       const setupTex = (c, isColor) => {
         const t = new THREE.CanvasTexture(c);
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
-        t.repeat.set(1, 260);
+        t.repeat.set(1, 210);
         if (isColor) t.colorSpace = THREE.SRGBColorSpace;
-        t.anisotropy = 8;
+        t.anisotropy = maxAniso;
         return t;
       };
 
@@ -898,7 +1030,7 @@
         }
       }
 
-      // Top pearl-white/titanium driving deck
+      // Top textured WipEout titanium-composite driving deck (strong tactile bump & noise roughness)
       addRibbon({ x: -HALF_WIDTH, y: 0 }, { x: HALF_WIDTH, y: 0 }, { x: 0, y: 1 }, 1);
       const topGeo = new THREE.BufferGeometry();
       topGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -909,15 +1041,15 @@
       const topMat = new THREE.MeshStandardMaterial({
         map: trackTex.map,
         bumpMap: trackTex.bumpMap,
-        bumpScale: 0.22,
+        bumpScale: 0.58,
         roughnessMap: trackTex.roughnessMap,
-        metalness: 0.32,
-        roughness: 0.45,
-        envMapIntensity: 1.15
+        metalness: 0.24,
+        roughness: 0.68,
+        envMapIntensity: 0.95
       });
       scene.add(new THREE.Mesh(topGeo, topMat));
 
-      // Sculpted slate-titanium underside & beveled edge hull
+      // Sculpted slate-titanium underside & beveled edge hull (fast Lambert + procedural noise map for high FPS!)
       positions.length = 0; normals.length = 0; uvs.length = 0; indices.length = 0;
       addRibbon({ x: HALF_WIDTH, y: -thickness }, { x: -HALF_WIDTH, y: -thickness }, { x: 0, y: -1 }, 1);
       addRibbon({ x: -HALF_WIDTH, y: -thickness }, { x: -HALF_WIDTH, y: 0.35 }, { x: -1, y: 0 }, 1);
@@ -927,15 +1059,15 @@
       hullGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
       hullGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
       hullGeo.setIndex(indices);
-      const hullMat = new THREE.MeshStandardMaterial({
-        color: 0x5c697a, metalness: 0.62, roughness: 0.38, envMapIntensity: 1.0
+      const hullMat = new THREE.MeshLambertMaterial({
+        color: 0x677588, map: metalNoiseTex
       });
       scene.add(new THREE.Mesh(hullGeo, hullMat));
 
       // Sculpted Tubular Silver-Titanium Side Bumpers ONLY where barriers exist; crisp orange warning trim on open edges!
       function buildSkywayRail(sideSign) {
-        const railMat = new THREE.MeshStandardMaterial({
-          color: 0xc5cedb, metalness: 0.55, roughness: 0.32, envMapIntensity: 1.1
+        const railMat = new THREE.MeshPhongMaterial({
+          color: 0xc5cedb, map: metalNoiseTex, specular: 0x6b7c93, shininess: 42
         });
         const hazardMat = new THREE.MeshBasicMaterial({ color: 0xff7b29 });
 
@@ -945,11 +1077,11 @@
         const flushRun = (pts, mat, radius) => {
           if (pts.length < 3) return;
           const curve = new THREE.CatmullRomCurve3(pts, false);
-          const geo = new THREE.TubeGeometry(curve, Math.max(8, pts.length * 2), radius, 7, false);
+          const geo = new THREE.TubeGeometry(curve, Math.max(8, Math.floor(pts.length * 1.4)), radius, 5, false);
           scene.add(new THREE.Mesh(geo, mat));
         };
 
-        for (let i = 0; i <= N; i += 2) {
+        for (let i = 0; i <= N; i += 3) {
           const idx = i % N;
           const u = idx / N;
           if (hasBarrier(u)) {
@@ -976,7 +1108,7 @@
 
       // Iconic WipEout Sculptural Curved Wing-Fins flaring out at dramatic track crests & turns!
       const finGeo = new THREE.BoxGeometry(0.45, 7.5, 1.35);
-      const finMat = new THREE.MeshStandardMaterial({ color: 0x4b5768, metalness: 0.65, roughness: 0.35 });
+      const finMat = new THREE.MeshLambertMaterial({ color: 0x566478, map: metalNoiseTex });
       const finClusters = [0.22, 0.27, 0.36, 0.42, 0.67, 0.78, 0.82];
       const totalFins = finClusters.length * 7 * 2;
       const finMesh = new THREE.InstancedMesh(finGeo, finMat, totalFins);
@@ -1015,8 +1147,8 @@
       gantryGroup.quaternion.setFromRotationMatrix(gMat4);
 
       const pillarGeo = new THREE.BoxGeometry(1.4, 15, 2.2);
-      const whiteMetal = new THREE.MeshStandardMaterial({ color: 0xdce4ee, metalness: 0.5, roughness: 0.3 });
-      const darkTrim = new THREE.MeshStandardMaterial({ color: 0x323d4d, metalness: 0.7, roughness: 0.35 });
+      const whiteMetal = new THREE.MeshLambertMaterial({ color: 0xe2e9f2, map: metalNoiseTex });
+      const darkTrim = new THREE.MeshLambertMaterial({ color: 0x384557, map: metalNoiseTex });
       const leftPillar = new THREE.Mesh(pillarGeo, whiteMetal);
       leftPillar.position.set(-HALF_WIDTH - 0.7, 7.5, 0);
       const rightPillar = new THREE.Mesh(pillarGeo, whiteMetal);
@@ -1150,10 +1282,10 @@
     }
     buildCloudSeaFloor();
 
-    // Instanced Billowing Cumulus Cloud Banks below and flanking the skyway
+    // Instanced Billowing Cumulus Cloud Banks below and flanking the skyway (low-poly for locked 60 FPS)
     function buildCloudBanks() {
-      const PUFF_COUNT = 420;
-      const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+      const PUFF_COUNT = 220;
+      const puffGeo = new THREE.IcosahedronGeometry(1, 0);
       const puffMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
       const puffs = new THREE.InstancedMesh(puffGeo, puffMat, PUFF_COUNT);
       puffs.frustumCulled = false;
@@ -1163,15 +1295,15 @@
       const cloudPalette = [0xffffff, 0xf7fbff, 0xeef5fc, 0xdfecf7, 0xd1e2f2];
 
       let placed = 0;
-      const clusters = 70;
+      const clusters = 45;
       for (let c = 0; c < clusters && placed < PUFF_COUNT; c++) {
         const angle = (c / clusters) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
-        const dist = c < 28 ? (80 + Math.random() * 260) : (260 + Math.random() * 620);
+        const dist = c < 18 ? (80 + Math.random() * 260) : (260 + Math.random() * 620);
         const cx = 40 + Math.cos(angle) * dist;
         const cz = 30 + Math.sin(angle) * dist;
-        const cy = c < 28 ? (-54 + Math.random() * 22) : (-42 + Math.random() * 64);
+        const cy = c < 18 ? (-54 + Math.random() * 22) : (-42 + Math.random() * 64);
 
-        const puffsInCluster = 5 + Math.floor(Math.random() * 4);
+        const puffsInCluster = 4 + Math.floor(Math.random() * 3);
         for (let k = 0; k < puffsInCluster && placed < PUFF_COUNT; k++) {
           const ox = cx + (Math.random() - 0.5) * 78;
           const oz = cz + (Math.random() - 0.5) * 78;
@@ -1236,10 +1368,8 @@
     function buildSkywayPylons() {
       const count = 64;
       const total = count * 2;
-      const spireGeo = new THREE.CylinderGeometry(0.055, 0.14, 7.6, 6);
-      const spireMat = new THREE.MeshStandardMaterial({
-        color: 0x8d9bab, metalness: 0.82, roughness: 0.28, envMapIntensity: 1.4
-      });
+      const spireGeo = new THREE.CylinderGeometry(0.055, 0.14, 7.6, 5);
+      const spireMat = new THREE.MeshLambertMaterial({ color: 0x8d9bab, map: metalNoiseTex });
       const spiresA = new THREE.InstancedMesh(spireGeo, spireMat, total);
       const spiresB = new THREE.InstancedMesh(spireGeo, spireMat, total);
 
@@ -1304,12 +1434,8 @@
 
     // Floating WipEout Hover-Drones / Sky-Cranes with Suspension Cables above track crests
     function buildSkyDrones() {
-      const hullMat = new THREE.MeshStandardMaterial({
-        color: 0xeef3f8, metalness: 0.45, roughness: 0.28, envMapIntensity: 1.3
-      });
-      const darkMat = new THREE.MeshStandardMaterial({
-        color: 0x263242, metalness: 0.8, roughness: 0.32
-      });
+      const hullMat = new THREE.MeshLambertMaterial({ color: 0xeef3f8, map: metalNoiseTex });
+      const darkMat = new THREE.MeshLambertMaterial({ color: 0x263242 });
       const glowMat = new THREE.MeshBasicMaterial({ color: 0x3fa0ff });
       const cableMat = new THREE.MeshBasicMaterial({ color: 0x4b5c70, transparent: true, opacity: 0.65 });
 
@@ -2754,10 +2880,10 @@
 
         const worldSpeed = player.speedKmh * KMH_TO_UNITS;
 
-        // Pure Arcade Lateral Control — ZERO auto-centering!
-        const maxLatSpeed = player.isDrifting ? 34.0 : 22.5;
-        const steerAccel = player.isDrifting ? 15.0 : 18.0;
-        const glideDecay = player.isDrifting ? 3.2 : 6.2;
+        // Calm, weighted Arcade Lateral Control — ZERO auto-centering!
+        const maxLatSpeed = player.isDrifting ? 22.0 : 14.5;
+        const steerAccel = player.isDrifting ? 7.5 : 8.5;
+        const glideDecay = player.isDrifting ? 3.0 : 5.2;
 
         if (steerInput !== 0) {
           const targetVel = steerInput * maxLatSpeed;
@@ -2766,8 +2892,8 @@
           player.latVel *= Math.exp(-glideDecay * dt);
         }
 
-        // Arcade centrifugal corner slide (pushes car toward outer edge on sharp horizontal curves)
-        const centrifugalAccel = -turnRate * worldSpeed * worldSpeed * (player.isDrifting ? 0.28 : 0.44);
+        // Balanced arcade centrifugal corner slide
+        const centrifugalAccel = -turnRate * worldSpeed * worldSpeed * (player.isDrifting ? 0.24 : 0.34);
         player.latVel += centrifugalAccel * dt;
         player.latVel = THREE.MathUtils.clamp(player.latVel, -42, 42);
 
@@ -3069,7 +3195,7 @@
       lastTime = now;
       elapsed += dt;
 
-      // Live FPS & frame-time counter (updated every 250ms)
+      // Live FPS & frame-time counter (updated every 250ms) + Adaptive Resolution in FAST mode
       fpsFrames++;
       fpsAccum += rawMs;
       if (fpsAccum >= 250) {
@@ -3078,6 +3204,17 @@
         elFps.textContent = `${fps} FPS`;
         elMs.textContent = `${avgMs} ms`;
         elFps.className = fps >= 50 ? '' : (fps >= 30 ? 'mid' : 'low');
+
+        if (GFX_MODES[gfxModeIdx] === 'FAST' && elapsed > 1.5) {
+          let nextScale = dynamicResScale;
+          if (fps < 46 && dynamicResScale > 0.72) nextScale = Math.max(0.72, dynamicResScale - 0.12);
+          else if (fps >= 58 && dynamicResScale < 1.0) nextScale = Math.min(1.0, dynamicResScale + 0.08);
+          if (Math.abs(nextScale - dynamicResScale) > 0.01) {
+            dynamicResScale = nextScale;
+            const dpr = window.devicePixelRatio || 1;
+            renderer.setPixelRatio(Math.max(0.72, Math.min(dpr, 1.0) * dynamicResScale));
+          }
+        }
         fpsFrames = 0;
         fpsAccum = 0;
       }
