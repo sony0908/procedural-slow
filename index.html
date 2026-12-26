@@ -2315,8 +2315,8 @@
       camLatSmooth = player.lateral;
       camSwingSmooth = 0;
       const carPos = _sPos.clone().addScaledVector(_sBin, player.lateral).addScaledVector(_sNorm, HOVER_BASE);
-      camPosSmooth.copy(carPos).addScaledVector(_sTan, -9.2).addScaledVector(_sNorm, 3.6);
-      _camLookAt.copy(carPos).addScaledVector(_sTan, 18.0).addScaledVector(_sNorm, 1.2);
+      camPosSmooth.copy(carPos).addScaledVector(_sTan, -6.2).addScaledVector(_sNorm, 2.35);
+      _camLookAt.copy(carPos).addScaledVector(_sTan, 16.0).addScaledVector(_sNorm, 1.0);
       _camLookMat.lookAt(camPosSmooth, _camLookAt, _sNorm);
       camQuatSmooth.setFromRotationMatrix(_camLookMat);
       camera.position.copy(camPosSmooth);
@@ -2335,44 +2335,44 @@
       const speedNorm = Math.min(1, player.speedKmh / MAX_BOOST_KMH);
       const isBoosting = player.boostTimer > 0;
 
-      // Dynamic FOV: 70 -> 92 + additive FOV punch on boost/turbo!
-      const targetFov = 70 + speedNorm * 18 + (isBoosting ? 4.0 : 0) + gameFeel.fovPunch;
+      // Cinematic supercar FOV (62° -> 71° + subtle punch): keeps the Citroën DS Survolt large & heroic!
+      const targetFov = 62 + speedNorm * 8.5 + (isBoosting ? 2.5 : 0) + gameFeel.fovPunch * 0.45;
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8.5 * dt));
       camera.updateProjectionMatrix();
 
-      // Camera tracks lane loosely + swings opposite steering/drift so carving corners feels 3D & tactile!
-      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-4.0 * dt));
-      const targetSwing = (player.driftDir !== 0 ? -player.driftDir * 2.2 : -player.steerSmooth * 1.15);
+      // Heroic close chase framing: never pulls away when accelerating!
+      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-4.8 * dt));
+      const targetSwing = (player.driftDir !== 0 ? -player.driftDir * 1.45 : -player.steerSmooth * 0.75);
       camSwingSmooth += (targetSwing - camSwingSmooth) * (1 - Math.exp(-6.5 * dt));
       sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
 
-      const followDist = 8.9 + speedNorm * 1.4 - (isBoosting ? 0.55 : 0);
-      const followHeight = 3.35 + speedNorm * 0.35;
-      const camAnchorLat = camLatSmooth * 0.32 + camSwingSmooth;
+      const followDist = 6.2 - (isBoosting ? 0.35 : 0);
+      const followHeight = 2.35;
+      const camAnchorLat = camLatSmooth * 0.48 + camSwingSmooth;
 
       _camTargetPos.copy(_sPos)
         .addScaledVector(_sBin, camAnchorLat)
         .addScaledVector(_sTan, -followDist)
         .addScaledVector(_sNorm, HOVER_BASE + followHeight);
 
-      const posLerp = 1 - Math.exp(-11.5 * dt);
+      const posLerp = 1 - Math.exp(-12.5 * dt);
       camPosSmooth.lerp(_camTargetPos, posLerp);
 
       // Anti-clipping guarantee
       sampleTrack(player.t - followDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
       const rel = camPosSmooth.clone().sub(_sPos);
       const heightAboveTrack = rel.dot(_sNorm);
-      const minClearance = 1.65;
+      const minClearance = 1.45;
       if (heightAboveTrack < minClearance) {
         camPosSmooth.addScaledVector(_sNorm, minClearance - heightAboveTrack);
       }
 
-      // Look-ahead into the corner so apexes & open drop-offs are always readable
-      const lookAheadT = player.t + 26 / TRACK_LENGTH;
+      // Look-ahead right over the roofline so the car silhouette & upcoming corners both read clearly
+      const lookAheadT = player.t + 22 / TRACK_LENGTH;
       sampleTrack(lookAheadT, _sPos, _sTan, _sNorm, _sBin);
       _camLookAt.copy(_sPos)
-        .addScaledVector(_sBin, camLatSmooth * 0.26 - camSwingSmooth * 0.45)
-        .addScaledVector(_sNorm, 1.45);
+        .addScaledVector(_sBin, camLatSmooth * 0.38 - camSwingSmooth * 0.35)
+        .addScaledVector(_sNorm, 1.35);
 
       _camLookMat.lookAt(camPosSmooth, _camLookAt, player.worldNorm);
       _camTargetQuat.setFromRotationMatrix(_camLookMat);
