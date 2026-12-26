@@ -252,16 +252,22 @@
     @media (pointer: coarse), (max-width: 820px) {
       #touch-controls { display: block; }
       .controls-hint { display: none; }
-      .speed-cluster { min-width: 190px; }
-      #speed-val { font-size: 40px; min-width: 85px; }
-      .boost-wrap { width: 190px; }
+      #hud { padding: 12px 10px 14px; }
+      .hud-panel { padding: 6px 10px; min-width: 0; }
+      .hud-value { font-size: 20px; }
+      .timer-value { font-size: 18px; }
+      .speed-cluster { min-width: 170px; }
+      #speed-val { font-size: 36px; min-width: 78px; }
+      .boost-wrap { width: 170px; }
+      .touch-group-left { bottom: 132px; }
+      .touch-group-right { bottom: 132px; }
     }
     .touch-group-left {
-      position: absolute; left: 16px; bottom: 20px; display: flex; gap: 12px;
+      position: absolute; left: 14px; bottom: 132px; display: flex; gap: 12px;
       pointer-events: auto;
     }
     .touch-group-right {
-      position: absolute; right: 16px; bottom: 146px; display: flex; gap: 12px;
+      position: absolute; right: 14px; bottom: 132px; display: flex; gap: 12px;
       pointer-events: auto;
     }
     .t-btn {
@@ -1890,21 +1896,39 @@
     }
 
     // =========================================================================
-    // 10. SPARKS & NEON DRIFT RIBBON TRAILS (RUST WASM ACCELERATED)
+    // 10. SLEEK ELECTRIC ENERGY RAY SPARKS & JET TRAILS (RUST WASM ACCELERATED)
     // =========================================================================
     const MAX_SPARKS = 180;
     const sparkPositions = new Float32Array(MAX_SPARKS * 3);
+    const sparkPrevPos = new Float32Array(MAX_SPARKS * 3);
+    const sparkLineVerts = new Float32Array(MAX_SPARKS * 6);
+    const sparkLineColors = new Float32Array(MAX_SPARKS * 6);
     const sparkVel = new Array(MAX_SPARKS).fill(0).map(() => new THREE.Vector3());
     const sparkLife = new Float32Array(MAX_SPARKS);
+
+    for (let i = 0; i < MAX_SPARKS; i++) {
+      sparkPrevPos[i * 3 + 1] = -9999;
+      sparkLineVerts[i * 6 + 1] = -9999;
+      sparkLineVerts[i * 6 + 4] = -9999;
+      // Subtle electric cyan-white head fading to warm plasma amber/blue tail
+      const isWarm = i % 3 === 0;
+      const b = i * 6;
+      sparkLineColors[b]     = 0.95; sparkLineColors[b + 1] = 0.98; sparkLineColors[b + 2] = 1.0;
+      sparkLineColors[b + 3] = isWarm ? 1.0 : 0.30;
+      sparkLineColors[b + 4] = isWarm ? 0.52 : 0.72;
+      sparkLineColors[b + 5] = isWarm ? 0.14 : 1.0;
+    }
+
     const sparkGeo = new THREE.BufferGeometry();
-    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
-    const sparkMat = new THREE.PointsMaterial({
-      color: 0xffd54f, size: 0.42, transparent: true, opacity: 0.95,
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkLineVerts, 3));
+    sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkLineColors, 3));
+    const sparkMat = new THREE.LineBasicMaterial({
+      vertexColors: true, transparent: true, opacity: 0.72,
       blending: THREE.AdditiveBlending, depthWrite: false
     });
-    const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
-    sparkPoints.frustumCulled = false;
-    scene.add(sparkPoints);
+    const sparkLines = new THREE.LineSegments(sparkGeo, sparkMat);
+    sparkLines.frustumCulled = false;
+    scene.add(sparkLines);
     let sparkCursor = 0;
 
     function spawnSparks(origin, tangent, normal, binormal, count = 4) {
@@ -1921,33 +1945,72 @@
       for (let i = 0; i < count; i++) {
         const idx = sparkCursor;
         sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
-        sparkPositions[idx * 3] = origin.x + (Math.random() - 0.5) * 0.6;
-        sparkPositions[idx * 3 + 1] = origin.y + (Math.random() - 0.5) * 0.4;
-        sparkPositions[idx * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.6;
+        sparkPositions[idx * 3] = origin.x + (Math.random() - 0.5) * 0.5;
+        sparkPositions[idx * 3 + 1] = origin.y + (Math.random() - 0.5) * 0.35;
+        sparkPositions[idx * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.5;
+        sparkPrevPos[idx * 3] = sparkPositions[idx * 3];
+        sparkPrevPos[idx * 3 + 1] = sparkPositions[idx * 3 + 1];
+        sparkPrevPos[idx * 3 + 2] = sparkPositions[idx * 3 + 2];
         sparkVel[idx]
           .copy(tangent).multiplyScalar(-18 - Math.random() * 25)
           .addScaledVector(normal, 4 + Math.random() * 10)
           .addScaledVector(binormal, (Math.random() - 0.5) * 18);
-        sparkLife[idx] = 0.28 + Math.random() * 0.25;
+        sparkLife[idx] = 0.24 + Math.random() * 0.22;
       }
     }
 
     function updateSparks(dt) {
+      const verts = sparkGeo.attributes.position.array;
+      let srcPos = sparkPositions;
+
       if (wasmEngine) {
         wasmEngine.exports.step_sparks(dt);
-        sparkGeo.attributes.position.array.set(wasmEngine.sparkPos);
-        sparkGeo.attributes.position.needsUpdate = true;
-        return;
-      }
-      for (let i = 0; i < MAX_SPARKS; i++) {
-        if (sparkLife[i] > 0) {
-          sparkLife[i] -= dt;
-          sparkPositions[i * 3] += sparkVel[i].x * dt;
-          sparkPositions[i * 3 + 1] += sparkVel[i].y * dt;
-          sparkPositions[i * 3 + 2] += sparkVel[i].z * dt;
-        } else {
-          sparkPositions[i * 3 + 1] = -9999;
+        srcPos = wasmEngine.sparkPos;
+      } else {
+        for (let i = 0; i < MAX_SPARKS; i++) {
+          if (sparkLife[i] > 0) {
+            sparkLife[i] -= dt;
+            sparkPositions[i * 3] += sparkVel[i].x * dt;
+            sparkPositions[i * 3 + 1] += sparkVel[i].y * dt;
+            sparkPositions[i * 3 + 2] += sparkVel[i].z * dt;
+          } else {
+            sparkPositions[i * 3 + 1] = -9999;
+          }
         }
+      }
+
+      // Build sleek velocity-aligned energy rays (zero pixelated squares!)
+      const streakMult = 2.6;
+      for (let i = 0; i < MAX_SPARKS; i++) {
+        const p = i * 3;
+        const v = i * 6;
+        const x = srcPos[p], y = srcPos[p + 1], z = srcPos[p + 2];
+        const px = sparkPrevPos[p], py = sparkPrevPos[p + 1], pz = sparkPrevPos[p + 2];
+
+        if (y < -5000) {
+          verts[v + 1] = -9999;
+          verts[v + 4] = -9999;
+          sparkPrevPos[p + 1] = -9999;
+          continue;
+        }
+
+        const dx = x - px, dy = y - py, dz = z - pz;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (py < -5000 || d2 > 64 || d2 < 0.0001) {
+          // Just spawned: hide until next frame gives real flight vector
+          verts[v + 1] = -9999;
+          verts[v + 4] = -9999;
+        } else {
+          verts[v]     = x;
+          verts[v + 1] = y;
+          verts[v + 2] = z;
+          verts[v + 3] = x - dx * streakMult;
+          verts[v + 4] = y - dy * streakMult;
+          verts[v + 5] = z - dz * streakMult;
+        }
+        sparkPrevPos[p] = x;
+        sparkPrevPos[p + 1] = y;
+        sparkPrevPos[p + 2] = z;
       }
       sparkGeo.attributes.position.needsUpdate = true;
     }
@@ -2507,37 +2570,34 @@
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6.0 * dt));
       camera.updateProjectionMatrix();
 
-      // Camión-de-Nieve inspired spring-lagged chase camera (trails car heading smoothly in drifts!)
+      // Camión-de-Nieve inspired spring-lagged chase camera anchored to the CURVED spline behind the car
+      // (prevents camera from ever clipping underneath the track on steep climbs or concave loops!)
       const carHeading = player.latVel || 0;
       camYawSmooth += (carHeading - camYawSmooth) * Math.min(1, dt * 3.8);
       camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-7.5 * dt));
-      sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
 
       const followDist = 6.5 - (isBoosting ? 0.3 : 0);
-      const followHeight = 2.45;
-      const lagAngle = camYawSmooth * 0.58;
-      const backT = Math.cos(lagAngle);
-      const backB = Math.sin(lagAngle);
+      const followHeight = 2.55;
+      const lagSide = -Math.sin(camYawSmooth * 0.58) * followDist * 0.65;
 
-      const carAnchor = _sPos.clone()
-        .addScaledVector(_sBin, camLatSmooth)
-        .addScaledVector(_sNorm, HOVER_BASE);
+      // Sample the actual curved track behind the player so climbs lift the camera automatically!
+      sampleTrack(player.t - followDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
+      _camTargetPos.copy(_sPos)
+        .addScaledVector(_sBin, camLatSmooth + lagSide)
+        .addScaledVector(_sNorm, HOVER_BASE + followHeight);
 
-      _camTargetPos.copy(carAnchor)
-        .addScaledVector(_sTan, -backT * followDist)
-        .addScaledVector(_sBin, -backB * followDist)
-        .addScaledVector(_sNorm, followHeight);
-
-      const posLerp = 1 - Math.exp(-9.5 * dt);
+      const posLerp = 1 - Math.exp(-10.5 * dt);
       camPosSmooth.lerp(_camTargetPos, posLerp);
 
-      // Anti-clipping guarantee
-      sampleTrack(player.t - followDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
-      const rel = camPosSmooth.clone().sub(_sPos);
-      const heightAboveTrack = rel.dot(_sNorm);
-      const minClearance = 1.45;
-      if (heightAboveTrack < minClearance) {
-        camPosSmooth.addScaledVector(_sNorm, minClearance - heightAboveTrack);
+      // Multi-point anti-clipping guarantee across the entire camera-to-car span (zero underside glitches!)
+      const minClearance = 2.15;
+      for (const frac of [1.0, 0.55, 0.25]) {
+        sampleTrack(player.t - (followDist * frac) / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
+        const rel = camPosSmooth.clone().sub(_sPos);
+        const heightAboveTrack = rel.dot(_sNorm);
+        if (heightAboveTrack < minClearance) {
+          camPosSmooth.addScaledVector(_sNorm, minClearance - heightAboveTrack);
+        }
       }
 
       // Look ahead over the car's hood & into the drift direction
