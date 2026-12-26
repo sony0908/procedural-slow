@@ -2716,26 +2716,35 @@
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6.0 * dt));
       camera.updateProjectionMatrix();
 
-      // Car-locked chase camera anchored to the curved spline behind the car:
-      // Follows your true lateral lane (100%) and turns smoothly into corners with zero crab-walking!
+      // Exact Camión-de-Nieve chase camera mapped onto the 3D track tangent plane (T, B, N):
+      // Camera orbits behind the car's OWN heading and looks where the car's OWN nose points!
       const carHeading = player.latVel || 0;
-      camYawSmooth += (carHeading - camYawSmooth) * (1 - Math.exp(-8.5 * dt));
-      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-13.5 * dt));
+      if (player.dRoadAccum) {
+        camYawSmooth -= player.dRoadAccum;
+        player.dRoadAccum = 0;
+      }
+      camYawSmooth += (carHeading - camYawSmooth) * Math.min(1, dt * 3.6);
+      camYawSmooth = THREE.MathUtils.clamp(camYawSmooth, -1.25, 1.25);
 
-      const followDist = 6.4 - (isBoosting ? 0.3 : 0);
-      const followHeight = 2.55;
-      const lagSide = -Math.sin(camYawSmooth) * followDist * 0.42;
+      const followDist = 6.8 - (isBoosting ? 0.3 : 0);
+      const followHeight = 2.65;
 
-      // Sample the actual curved track behind the player so climbs lift the camera automatically!
-      sampleTrack(player.t - followDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
-      _camTargetPos.copy(_sPos)
-        .addScaledVector(_sBin, camLatSmooth + lagSide)
-        .addScaledVector(_sNorm, HOVER_BASE + followHeight);
+      const T = player.worldTan;
+      const N = player.worldNorm;
+      const B = player.worldBin;
+      const cCam = Math.cos(camYawSmooth), sCam = Math.sin(camYawSmooth);
+      const cCar = Math.cos(carHeading),   sCar = Math.sin(carHeading);
 
-      const posLerp = 1 - Math.exp(-13.0 * dt);
+      // Position behind the car along camYawSmooth (exact Camión-de-Nieve V = carPos - camFwd * dist + up * hgt)
+      _camTargetPos.copy(player.worldPos)
+        .addScaledVector(T, -cCam * followDist)
+        .addScaledVector(B, -sCam * followDist)
+        .addScaledVector(N, followHeight);
+
+      const posLerp = 1 - Math.exp(-7.5 * dt);
       camPosSmooth.lerp(_camTargetPos, posLerp);
 
-      // Multi-point anti-clipping guarantee across the entire camera-to-car span (zero underside glitches!)
+      // Multi-point anti-clipping guarantee across the entire camera-to-car span (zero underside glitches on climbs/loops!)
       const minClearance = 2.15;
       for (const frac of [1.0, 0.55, 0.25]) {
         sampleTrack(player.t - (followDist * frac) / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
@@ -2746,17 +2755,16 @@
         }
       }
 
-      // Look straight down the car's lane & into the active turn direction
-      const lookAheadT = player.t + 18 / TRACK_LENGTH;
-      sampleTrack(lookAheadT, _sPos, _sTan, _sNorm, _sBin);
-      _camLookAt.copy(_sPos)
-        .addScaledVector(_sBin, camLatSmooth + Math.sin(camYawSmooth) * 4.5)
-        .addScaledVector(_sNorm, 1.35);
+      // Look directly ahead of the car's OWN nose (exact Camión-de-Nieve lookAt(car + fx*dist, y+1))
+      _camLookAt.copy(player.worldPos)
+        .addScaledVector(T, cCar * 5.0)
+        .addScaledVector(B, sCar * 5.0)
+        .addScaledVector(N, 0.95);
 
-      _camLookMat.lookAt(camPosSmooth, _camLookAt, player.worldNorm);
+      _camLookMat.lookAt(camPosSmooth, _camLookAt, N);
       _camTargetQuat.setFromRotationMatrix(_camLookMat);
 
-      const rotLerp = 1 - Math.exp(-12.0 * dt);
+      const rotLerp = 1 - Math.exp(-11.0 * dt);
       camQuatSmooth.slerp(_camTargetQuat, rotLerp);
 
       camera.position.copy(camPosSmooth);
@@ -2941,6 +2949,7 @@
           const subSteps = Math.max(1, Math.min(4, Math.ceil(dt / (1 / 90))));
           const subDt = dt / subSteps;
           let ev = 0;
+          let dRoadSum = 0;
           for (let s = 0; s < subSteps; s++) {
             wasmEngine.exports.step_player_physics(
               subDt, accelInput, brakeInput, steerInput,
@@ -2950,8 +2959,10 @@
               KMH_TO_UNITS, MAX_BASE_KMH, MAX_BOOST_KMH
             );
             ev |= (ps[12] | 0);
+            dRoadSum += ps[15];
             if (ev & 4) break;
           }
+          player.dRoadAccum = (player.dRoadAccum || 0) + dRoadSum;
 
           player.t = ps[0];
           player.lateral = ps[1];
@@ -2962,7 +2973,7 @@
           player.driftCharge = ps[6];
           player.driftDir = ps[7];
           player.steerSmooth = ps[8];
-          player.isDrifting = false;
+          player.isDrifting = Math.abs(player.driftDir) > 0.5 || Math.abs(ps[14]) > 6.5;
           player.driftTier = ps[13] | 0;
           player.visualRoll = ps[9];
           player.visualPitch = ps[10];
