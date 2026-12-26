@@ -483,67 +483,88 @@
       return t * t * (3 - 2 * t);
     }
 
-    // 28 carefully engineered 3D control points (Y from -20 to +80)
-    // Features: Start straight -> Steep Climb -> 90° Wall-Ride -> 360° Vertical Loop (helical offset)
-    //           -> Plunge to Y=-20 -> 360° Corkscrew -> 180° Inverted Ceiling Run -> Final Descent
+    // 36 engineered 3D control points (Y from -20 to +80)
+    // Rich horizontal S-curves, chicanes, hairpins + 90° wall-ride + 360° vertical loop + 360° corkscrew + 180° inverted arch
     const rawControlPoints = [
       // 0-2: Start/Finish Straightaway (Y = 12, moving -Z)
-      new THREE.Vector3(0, 12, 95),
+      new THREE.Vector3(0, 12, 100),
       new THREE.Vector3(0, 12, 0),
-      new THREE.Vector3(0, 14, -105),
-      // 3-5: Steep Climb (+65) curving right
-      new THREE.Vector3(24, 34, -205),
-      new THREE.Vector3(88, 62, -275),
-      new THREE.Vector3(175, 74, -295),
-      // 6-8: High-Altitude 90° Wall-Ride Curve (Y ~ 72-78)
-      new THREE.Vector3(268, 78, -255),
-      new THREE.Vector3(322, 72, -172),
-      new THREE.Vector3(325, 48, -68),
-      // 9: Approach to 360° Vertical Loop (moving +Z at Y=16)
-      new THREE.Vector3(305, 18, 22),
-      // 10-16: FULL 360° VERTICAL LOOP (radius 32, Y from 16 up to 80, lateral helical offset -32 in X)
-      new THREE.Vector3(301, 16, 86),
-      new THREE.Vector3(295, 36, 122),
-      new THREE.Vector3(289, 68, 118),
-      new THREE.Vector3(283, 80, 86),
-      new THREE.Vector3(277, 68, 54),
-      new THREE.Vector3(271, 36, 50),
-      new THREE.Vector3(265, 16, 88),
-      // 17-19: High-Speed Plunge into Deep Canyon (Y = 16 -> -20)
-      new THREE.Vector3(252, 4, 178),
-      new THREE.Vector3(212, -16, 265),
-      new THREE.Vector3(135, -20, 318),
-      // 20-22: 360° Corkscrew Canyon Run (Y = -20 -> +12)
-      new THREE.Vector3(38, -18, 332),
-      new THREE.Vector3(-68, -6, 322),
-      new THREE.Vector3(-156, 16, 286),
-      // 23-25: High Inverted Ceiling-Run Arch (Y = 42 -> 56 -> 44)
-      new THREE.Vector3(-218, 44, 214),
-      new THREE.Vector3(-226, 56, 115),
-      new THREE.Vector3(-188, 44, 28),
-      // 26-27: Sweeping S-Descent back to Start/Finish
-      new THREE.Vector3(-124, 24, 110),
-      new THREE.Vector3(-56, 14, 152)
+      new THREE.Vector3(0, 14, -95),
+      // 3-7: HIGH-SPEED HORIZONTAL S-CHICANE CLIMB (Left -> Hard Right -> Sharp Left, NO BARRIERS!)
+      new THREE.Vector3(-58, 26, -175),
+      new THREE.Vector3(-18, 42, -255),
+      new THREE.Vector3(68, 56, -245),
+      new THREE.Vector3(110, 66, -325),
+      new THREE.Vector3(195, 74, -315),
+      // 8-11: High-Altitude 90° Wall-Ride Sweeping Curve (Y ~ 72-78)
+      new THREE.Vector3(282, 78, -265),
+      new THREE.Vector3(336, 72, -180),
+      new THREE.Vector3(332, 48, -75),
+      // 12: Approach to 360° Vertical Loop (moving +Z at Y=16)
+      new THREE.Vector3(308, 18, 18),
+      // 13-19: FULL 360° VERTICAL LOOP (radius 32, Y from 16 up to 80, lateral helical offset -32 in X)
+      new THREE.Vector3(304, 16, 84),
+      new THREE.Vector3(298, 36, 120),
+      new THREE.Vector3(292, 68, 116),
+      new THREE.Vector3(286, 80, 84),
+      new THREE.Vector3(280, 68, 52),
+      new THREE.Vector3(274, 36, 48),
+      new THREE.Vector3(268, 16, 86),
+      // 20-25: CANYON PLUNGE + TIGHT HORIZONTAL SWITCHBACKS (Right -> Sharp Left -> Hairpin Right, NO BARRIERS!)
+      new THREE.Vector3(262, 4, 175),
+      new THREE.Vector3(315, -10, 245),
+      new THREE.Vector3(250, -18, 320),
+      new THREE.Vector3(165, -20, 275),
+      new THREE.Vector3(115, -20, 355),
+      new THREE.Vector3(30, -18, 345),
+      // 26-28: 360° Corkscrew Canyon Run (Y = -16 -> +16)
+      new THREE.Vector3(-55, -8, 330),
+      new THREE.Vector3(-135, 6, 305),
+      new THREE.Vector3(-195, 22, 265),
+      // 29-31: High 180° Inverted Ceiling-Run Arch (Y = 42 -> 56 -> 44)
+      new THREE.Vector3(-235, 44, 195),
+      new THREE.Vector3(-242, 56, 105),
+      new THREE.Vector3(-205, 44, 22),
+      // 32-35: FINAL OPEN-EDGE HORIZONTAL S-DESCENT CHICANE (NO BARRIERS!) back to Start/Finish
+      new THREE.Vector3(-140, 30, -15),
+      new THREE.Vector3(-125, 22, 75),
+      new THREE.Vector3(-175, 18, 145),
+      new THREE.Vector3(-85, 14, 178),
+      new THREE.Vector3(-18, 12, 162)
     ];
 
     const trackCurve = new THREE.CatmullRomCurve3(rawControlPoints, true, 'catmullrom', 0.45);
     const TRACK_LENGTH = trackCurve.getLength();
 
+    // Open-edge no-barrier zones (u in [0, 1]): no side rails, fall off into the abyss if you go wide!
+    const NO_BARRIER_ZONES = [
+      [0.075, 0.185],  // High-speed S-chicane climb
+      [0.465, 0.605],  // Canyon switchback hairpins
+      [0.855, 0.955]   // Final open-edge S-descent chicane
+    ];
+    function hasBarrier(u) {
+      const w = ((u % 1) + 1) % 1;
+      for (let i = 0; i < NO_BARRIER_ZONES.length; i++) {
+        if (w >= NO_BARRIER_ZONES[i][0] && w <= NO_BARRIER_ZONES[i][1]) return false;
+      }
+      return true;
+    }
+
     // Analytical banking profile bankAngle(u) where u in [0, 1]
     // Guarantees bankAngle(0) = 0 and bankAngle(1) = 4*PI (mod 2*PI === 0) for seamless closure!
     function getBankAngle(u) {
       let angle = 0;
-      // 1. 90° Wall-Ride on the high sweeping right turn (u ~ 0.17 to 0.30)
-      const wallIn = smoothstep(0.165, 0.205, u);
-      const wallOut = 1.0 - smoothstep(0.265, 0.305, u);
+      // 1. 90° Wall-Ride on the high sweeping right turn (u ~ 0.20 to 0.31)
+      const wallIn = smoothstep(0.195, 0.23, u);
+      const wallOut = 1.0 - smoothstep(0.28, 0.315, u);
       angle += wallIn * wallOut * (Math.PI * 0.5);
 
-      // 2. 360° Corkscrew in the canyon (u ~ 0.60 to 0.72)
-      angle += smoothstep(0.60, 0.72, u) * (Math.PI * 2.0);
+      // 2. 360° Corkscrew in the canyon (u ~ 0.62 to 0.72)
+      angle += smoothstep(0.62, 0.72, u) * (Math.PI * 2.0);
 
-      // 3. 180° Inverted section on the return arch (u ~ 0.75 to 0.89 -> rolls to +PI, holds upside down, completes to +2PI)
-      const invIn = smoothstep(0.75, 0.79, u) * Math.PI;
-      const invOut = smoothstep(0.85, 0.89, u) * Math.PI;
+      // 3. 180° Inverted section on the return arch (u ~ 0.74 to 0.85)
+      const invIn = smoothstep(0.74, 0.775, u) * Math.PI;
+      const invOut = smoothstep(0.815, 0.85, u) * Math.PI;
       angle += invIn + invOut;
 
       return angle;
@@ -793,19 +814,42 @@
       });
       scene.add(new THREE.Mesh(hullGeo, hullMat));
 
-      // Glowing Edge Rails (Left = Electric Cyan, Right = Neon Magenta)
+      // Glowing Edge Rails ONLY where barriers exist; flush amber hazard stripes on open-edge drop-offs!
       function buildNeonRail(sideSign, colorHex) {
-        const pts = [];
-        for (let i = 0; i < N; i += 2) {
-          const p = trackFrames.points[i].clone()
-            .addScaledVector(trackFrames.binormals[i], sideSign * (HALF_WIDTH + 0.15))
-            .addScaledVector(trackFrames.normals[i], 0.72);
-          pts.push(p);
-        }
-        const railCurve = new THREE.CatmullRomCurve3(pts, true);
-        const railGeo = new THREE.TubeGeometry(railCurve, 900, 0.22, 5, true);
         const railMat = new THREE.MeshBasicMaterial({ color: colorHex });
-        scene.add(new THREE.Mesh(railGeo, railMat));
+        const hazardMat = new THREE.MeshBasicMaterial({ color: 0xffae00 });
+
+        let barrierRun = [];
+        let openRun = [];
+
+        const flushRun = (pts, mat, radius) => {
+          if (pts.length < 3) return;
+          const curve = new THREE.CatmullRomCurve3(pts, false);
+          const geo = new THREE.TubeGeometry(curve, Math.max(8, pts.length * 2), radius, 5, false);
+          scene.add(new THREE.Mesh(geo, mat));
+        };
+
+        for (let i = 0; i <= N; i += 2) {
+          const idx = i % N;
+          const u = idx / N;
+          if (hasBarrier(u)) {
+            if (openRun.length) { flushRun(openRun, hazardMat, 0.11); openRun = []; }
+            barrierRun.push(
+              trackFrames.points[idx].clone()
+                .addScaledVector(trackFrames.binormals[idx], sideSign * (HALF_WIDTH + 0.15))
+                .addScaledVector(trackFrames.normals[idx], 0.72)
+            );
+          } else {
+            if (barrierRun.length) { flushRun(barrierRun, railMat, 0.24); barrierRun = []; }
+            openRun.push(
+              trackFrames.points[idx].clone()
+                .addScaledVector(trackFrames.binormals[idx], sideSign * (HALF_WIDTH - 0.12))
+                .addScaledVector(trackFrames.normals[idx], 0.06)
+            );
+          }
+        }
+        flushRun(barrierRun, railMat, 0.24);
+        flushRun(openRun, hazardMat, 0.11);
       }
       buildNeonRail(-1, 0x00f6ff);
       buildNeonRail(1, 0xff1ea8);
@@ -1154,6 +1198,7 @@
       let idx = 0;
       for (let i = 0; i < count; i++) {
         const u = (i + 0.5) / count;
+        if (!hasBarrier(u)) continue;
         sampleTrack(u, p, t, n, b);
         m4.makeBasis(b, n, t.clone().negate());
 
@@ -1185,6 +1230,9 @@
           idx++;
         }
       }
+      poles.count = idx;
+      lamps.count = idx;
+      cones.count = idx;
       poles.instanceMatrix.needsUpdate = true;
       lamps.instanceMatrix.needsUpdate = true;
       lamps.instanceColor.needsUpdate = true;
@@ -1772,13 +1820,18 @@
         speedKmh: 0,
         hoverBobPhase: index * 1.3,
 
-        // Arcade drift, boost & wall impacts
+        // Arcade drift, boost, wall impacts & fall/respawn
         boostMeter: 50,
         boostTimer: 0,
         driftCharge: 0,
         isDrifting: false,
         wallHitShake: 0,
         wallToastCooldown: 0,
+        isFalling: false,
+        fallTimer: 0,
+        fallPos: new THREE.Vector3(),
+        fallVel: new THREE.Vector3(),
+        respawnBlink: 0,
         visualRoll: 0,
         visualPitch: 0,
         visualYaw: 0,
@@ -1919,6 +1972,21 @@
         osc.start(now);
         osc.stop(now + 0.22);
       }
+      playFall() {
+        if (!this.started || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(480, now);
+        osc.frequency.exponentialRampToValueAtTime(55, now + 0.95);
+        g.gain.setValueAtTime(0.35, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
+        osc.connect(g);
+        g.connect(this.master);
+        osc.start(now);
+        osc.stop(now + 0.98);
+      }
     }
     const audio = new SynthAudio();
 
@@ -2031,10 +2099,15 @@
         r.isDrifting = false;
         r.wallHitShake = 0;
         r.wallToastCooldown = 0;
+        r.isFalling = false;
+        r.fallTimer = 0;
+        r.respawnBlink = 0;
         r.visualRoll = 0;
         r.visualPitch = 0;
         r.visualYaw = 0;
         r.nearMissCooldown = 0;
+        r.root.visible = true;
+        r.shadow.visible = true;
       });
       trailLeft.history.length = 0;
       trailRight.history.length = 0;
@@ -2049,12 +2122,18 @@
     }
 
     function resetPlayerOnTrack() {
+      player.isFalling = false;
+      player.fallTimer = 0;
       player.lateral = 0;
       player.latVel = 0;
       player.heading = 0;
       player.speedKmh = Math.max(player.speedKmh * 0.5, 180);
       player.visualRoll = 0;
+      player.visualPitch = 0;
       player.visualYaw = 0;
+      player.respawnBlink = 1.0;
+      player.root.visible = true;
+      player.shadow.visible = true;
       showToast('TRACK RESET', '#00f6ff');
     }
 
@@ -2094,6 +2173,15 @@
     }
 
     function updateCamera(dt, elapsed) {
+      if (player.isFalling) {
+        // Dramatic camera watching the car plunge off the open edge before respawn!
+        _camLookMat.lookAt(camera.position, player.fallPos, player.worldNorm);
+        _camTargetQuat.setFromRotationMatrix(_camLookMat);
+        camQuatSmooth.slerp(_camTargetQuat, 1 - Math.exp(-8 * dt));
+        camera.quaternion.copy(camQuatSmooth);
+        return;
+      }
+
       const speedNorm = Math.min(1, player.speedKmh / MAX_BOOST_KMH);
       const isBoosting = player.boostTimer > 0;
 
@@ -2167,6 +2255,21 @@
       const margin = HALF_WIDTH - 1.75;
 
       for (const r of racers) {
+        if (r.isFalling) {
+          r.root.position.copy(r.fallPos);
+          r.visualPivot.rotation.set(r.visualPitch, r.visualYaw, r.visualRoll);
+          r.shadow.visible = false;
+          continue;
+        }
+
+        if (r.respawnBlink > 0) {
+          r.respawnBlink = Math.max(0, r.respawnBlink - dt);
+          r.root.visible = Math.floor(elapsed * 18) % 2 === 0 || r.respawnBlink <= 0;
+        } else {
+          r.root.visible = true;
+        }
+        r.shadow.visible = true;
+
         sampleTrack(r.t, _sPos, _sTan, _sNorm, _sBin);
         r.worldTan.copy(_sTan);
         r.worldNorm.copy(_sNorm);
@@ -2211,8 +2314,8 @@
           }
         }
 
-        // Clamp lateral inside glowing rails
-        if (Math.abs(r.lateral) > margin) {
+        // Clamp lateral inside glowing rails ONLY for AI or barriered player zones
+        if ((!r.isPlayer || hasBarrier(r.t)) && Math.abs(r.lateral) > margin) {
           r.lateral = Math.sign(r.lateral) * margin;
           r.latVel *= -0.35;
         }
@@ -2254,138 +2357,178 @@
 
       raceElapsed += dt;
 
-      // --- PURE ARCADE PLAYER PHYSICS (NO AUTO-CENTERING, CRISP DRIFT & WALL PENALTY) ---
-      const accelInput = (keys.up || isTouchDevice) ? 1 : 0;
-      const brakeInput = keys.down ? 1 : 0;
-      const steerInput = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+      // --- HANDLE FALLING OFF NO-BARRIER SECTION & AUTOMATIC TRACK RESPAWN ---
+      if (player.isFalling) {
+        player.fallTimer -= dt;
+        player.fallVel.y -= 64 * dt;
+        player.fallPos.addScaledVector(player.fallVel, dt);
+        player.visualRoll += 4.2 * dt;
+        player.visualPitch -= 1.8 * dt;
+        player.speedKmh = Math.max(0, player.speedKmh - 260 * dt);
 
-      if (player.wallHitShake > 0) player.wallHitShake = Math.max(0, player.wallHitShake - 1.8 * dt);
-      if (player.wallToastCooldown > 0) player.wallToastCooldown = Math.max(0, player.wallToastCooldown - dt);
-
-      // Trigger Boost with Space
-      if (keys.boost && player.boostMeter >= 18 && player.boostTimer <= 0.05) {
-        player.boostTimer = 1.25;
-        player.boostMeter = Math.max(0, player.boostMeter - 28);
-        audio.playBoost();
-        showToast('PLASMA BOOST!', '#ff47d1');
-      }
-      if (player.boostTimer > 0) {
-        player.boostTimer = Math.max(0, player.boostTimer - dt);
-      }
-      const isBoosting = player.boostTimer > 0;
-
-      // Crisp arcade acceleration & responsive braking
-      const targetMaxKmh = isBoosting ? MAX_BOOST_KMH : MAX_BASE_KMH;
-      let pitchTarget = 0;
-      if (isBoosting) {
-        player.speedKmh += (targetMaxKmh - player.speedKmh) * (1 - Math.exp(-4.5 * dt));
-        pitchTarget = 0.075;
-      } else if (accelInput > 0) {
-        const accelRate = 205 * (1 - 0.26 * (player.speedKmh / MAX_BASE_KMH));
-        player.speedKmh = Math.min(targetMaxKmh, player.speedKmh + accelRate * dt);
-        pitchTarget = 0.04;
-      } else if (brakeInput > 0) {
-        player.speedKmh = Math.max(0, player.speedKmh - 440 * dt);
-        pitchTarget = -0.07;
-      } else {
-        player.speedKmh = Math.max(0, player.speedKmh - 95 * dt);
-      }
-      if (!isBoosting && player.speedKmh > MAX_BASE_KMH) {
-        player.speedKmh -= 150 * dt;
-      }
-
-      // Pure Arcade Drift Mechanic (Shift): huge lateral agility + sparks + turbo on release
-      const wantsDrift = keys.drift && player.speedKmh > 170;
-      if (wantsDrift) {
-        player.isDrifting = true;
-        if (Math.abs(steerInput) > 0 || Math.abs(player.latVel) > 5.0) {
-          player.driftCharge += dt;
-          player.boostMeter = Math.min(100, player.boostMeter + 19 * dt);
+        if (player.fallTimer <= 0) {
+          player.isFalling = false;
+          player.t = (player.t - 20 / TRACK_LENGTH + 1) % 1;
+          player.lateral = 0;
+          player.latVel = 0;
+          player.speedKmh = 185;
+          player.boostTimer = 0;
+          player.visualRoll = 0;
+          player.visualPitch = 0;
+          player.visualYaw = 0;
+          player.respawnBlink = 1.25;
+          trailLeft.history.length = 0;
+          trailRight.history.length = 0;
+          updateRacerTransforms(dt, elapsed);
+          snapCameraToPlayer();
+          showToast('BACK ON TRACK', '#00f6ff');
         }
-        elDriftInd.classList.add('active');
       } else {
-        if (player.isDrifting && player.driftCharge > 0.42) {
-          player.boostTimer = Math.max(player.boostTimer, 0.95);
-          player.boostMeter = Math.min(100, player.boostMeter + 14);
+        // --- PURE ARCADE PLAYER PHYSICS (NO AUTO-CENTERING, CRISP DRIFT & WALL PENALTY) ---
+        const accelInput = (keys.up || isTouchDevice) ? 1 : 0;
+        const brakeInput = keys.down ? 1 : 0;
+        const steerInput = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+
+        if (player.wallHitShake > 0) player.wallHitShake = Math.max(0, player.wallHitShake - 1.8 * dt);
+        if (player.wallToastCooldown > 0) player.wallToastCooldown = Math.max(0, player.wallToastCooldown - dt);
+
+        // Trigger Boost with Space
+        if (keys.boost && player.boostMeter >= 18 && player.boostTimer <= 0.05) {
+          player.boostTimer = 1.25;
+          player.boostMeter = Math.max(0, player.boostMeter - 28);
           audio.playBoost();
-          showToast('DRIFT TURBO!', '#ffe600');
+          showToast('PLASMA BOOST!', '#ff47d1');
         }
-        player.isDrifting = false;
-        player.driftCharge = 0;
-        elDriftInd.classList.remove('active');
-      }
+        if (player.boostTimer > 0) {
+          player.boostTimer = Math.max(0, player.boostTimer - dt);
+        }
+        const isBoosting = player.boostTimer > 0;
 
-      // Compute track curvature -> pure arcade outward corner push (forces active steering!)
-      const lookStepDist = 12;
-      sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
-      const curBin = _sBin.clone();
-      sampleTrack(player.t + lookStepDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
-      const turnRate = (_sTan.dot(curBin)) / lookStepDist;
-
-      const worldSpeed = player.speedKmh * KMH_TO_UNITS;
-
-      // Pure Arcade Lateral Control — ZERO auto-centering!
-      // Car stays in whatever lane you place it; curves slide you outward unless you steer/drift in!
-      const maxLatSpeed = player.isDrifting ? 34.0 : 22.5;
-      const steerAccel = player.isDrifting ? 15.0 : 18.0;
-      const glideDecay = player.isDrifting ? 3.2 : 6.2;
-
-      if (steerInput !== 0) {
-        const targetVel = steerInput * maxLatSpeed;
-        player.latVel += (targetVel - player.latVel) * (1 - Math.exp(-steerAccel * dt));
-      } else {
-        // Hover glide decay to 0 velocity (never pulls toward center lane 0!)
-        player.latVel *= Math.exp(-glideDecay * dt);
-      }
-
-      // Arcade centrifugal corner slide (pushes car toward outer rail on sharp curves)
-      const centrifugalAccel = -turnRate * worldSpeed * worldSpeed * (player.isDrifting ? 0.28 : 0.44);
-      player.latVel += centrifugalAccel * dt;
-      player.latVel = THREE.MathUtils.clamp(player.latVel, -42, 42);
-
-      player.lateral += player.latVel * dt;
-
-      // Edge Rail Collision & Wall Scrape Slowdown (punishing & tactile!)
-      const wallSign = Math.sign(player.lateral);
-      if (Math.abs(player.lateral) >= margin) {
-        const impactVel = Math.abs(player.latVel) * (Math.sign(player.latVel) === wallSign ? 1 : 0);
-        player.lateral = wallSign * margin;
-
-        if (impactVel > 3.5) {
-          const lossFactor = Math.max(0.65, 0.85 - impactVel * 0.012);
-          player.speedKmh = Math.max(95, player.speedKmh * lossFactor);
-          player.boostTimer *= 0.25;
-          player.latVel = -wallSign * Math.max(6.5, impactVel * 0.55);
-          player.wallHitShake = Math.min(0.42, 0.16 + impactVel * 0.014);
-          spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 14);
-          audio.playWallHit();
-          if (player.wallToastCooldown <= 0) {
-            showToast('WALL IMPACT -SPEED', '#ff3b5c');
-            player.wallToastCooldown = 0.9;
-          }
+        // Crisp arcade acceleration & responsive braking
+        const targetMaxKmh = isBoosting ? MAX_BOOST_KMH : MAX_BASE_KMH;
+        let pitchTarget = 0;
+        if (isBoosting) {
+          player.speedKmh += (targetMaxKmh - player.speedKmh) * (1 - Math.exp(-4.5 * dt));
+          pitchTarget = 0.075;
+        } else if (accelInput > 0) {
+          const accelRate = 205 * (1 - 0.26 * (player.speedKmh / MAX_BASE_KMH));
+          player.speedKmh = Math.min(targetMaxKmh, player.speedKmh + accelRate * dt);
+          pitchTarget = 0.04;
+        } else if (brakeInput > 0) {
+          player.speedKmh = Math.max(0, player.speedKmh - 440 * dt);
+          pitchTarget = -0.07;
         } else {
-          // Continuous wall grinding heavily slows the car
-          player.latVel = -wallSign * 1.4;
-          player.speedKmh = Math.max(100, player.speedKmh - 290 * dt);
-          player.wallHitShake = Math.max(player.wallHitShake, 0.08);
-          spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
+          player.speedKmh = Math.max(0, player.speedKmh - 95 * dt);
         }
+        if (!isBoosting && player.speedKmh > MAX_BASE_KMH) {
+          player.speedKmh -= 150 * dt;
+        }
+
+        // Pure Arcade Drift Mechanic (Shift): huge lateral agility + sparks + turbo on release
+        const wantsDrift = keys.drift && player.speedKmh > 170;
+        if (wantsDrift) {
+          player.isDrifting = true;
+          if (Math.abs(steerInput) > 0 || Math.abs(player.latVel) > 5.0) {
+            player.driftCharge += dt;
+            player.boostMeter = Math.min(100, player.boostMeter + 19 * dt);
+          }
+          elDriftInd.classList.add('active');
+        } else {
+          if (player.isDrifting && player.driftCharge > 0.42) {
+            player.boostTimer = Math.max(player.boostTimer, 0.95);
+            player.boostMeter = Math.min(100, player.boostMeter + 14);
+            audio.playBoost();
+            showToast('DRIFT TURBO!', '#ffe600');
+          }
+          player.isDrifting = false;
+          player.driftCharge = 0;
+          elDriftInd.classList.remove('active');
+        }
+
+        // Compute track curvature -> pure arcade outward corner push (forces active steering!)
+        const lookStepDist = 12;
+        sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
+        const curBin = _sBin.clone();
+        sampleTrack(player.t + lookStepDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
+        const turnRate = (_sTan.dot(curBin)) / lookStepDist;
+
+        const worldSpeed = player.speedKmh * KMH_TO_UNITS;
+
+        // Pure Arcade Lateral Control — ZERO auto-centering!
+        const maxLatSpeed = player.isDrifting ? 34.0 : 22.5;
+        const steerAccel = player.isDrifting ? 15.0 : 18.0;
+        const glideDecay = player.isDrifting ? 3.2 : 6.2;
+
+        if (steerInput !== 0) {
+          const targetVel = steerInput * maxLatSpeed;
+          player.latVel += (targetVel - player.latVel) * (1 - Math.exp(-steerAccel * dt));
+        } else {
+          player.latVel *= Math.exp(-glideDecay * dt);
+        }
+
+        // Arcade centrifugal corner slide (pushes car toward outer edge on sharp horizontal curves)
+        const centrifugalAccel = -turnRate * worldSpeed * worldSpeed * (player.isDrifting ? 0.28 : 0.44);
+        player.latVel += centrifugalAccel * dt;
+        player.latVel = THREE.MathUtils.clamp(player.latVel, -42, 42);
+
+        player.lateral += player.latVel * dt;
+
+        // Barrier collision vs. Open-Edge Drop-Off!
+        const wallSign = Math.sign(player.lateral);
+        if (hasBarrier(player.t)) {
+          if (Math.abs(player.lateral) >= margin) {
+            const impactVel = Math.abs(player.latVel) * (Math.sign(player.latVel) === wallSign ? 1 : 0);
+            player.lateral = wallSign * margin;
+
+            if (impactVel > 3.5) {
+              const lossFactor = Math.max(0.65, 0.85 - impactVel * 0.012);
+              player.speedKmh = Math.max(95, player.speedKmh * lossFactor);
+              player.boostTimer *= 0.25;
+              player.latVel = -wallSign * Math.max(6.5, impactVel * 0.55);
+              player.wallHitShake = Math.min(0.42, 0.16 + impactVel * 0.014);
+              spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 14);
+              audio.playWallHit();
+              if (player.wallToastCooldown <= 0) {
+                showToast('WALL IMPACT -SPEED', '#ff3b5c');
+                player.wallToastCooldown = 0.9;
+              }
+            } else {
+              player.latVel = -wallSign * 1.4;
+              player.speedKmh = Math.max(100, player.speedKmh - 290 * dt);
+              player.wallHitShake = Math.max(player.wallHitShake, 0.08);
+              spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
+            }
+          }
+        } else if (Math.abs(player.lateral) > HALF_WIDTH + 0.55) {
+          // OPEN-EDGE DROP-OFF -> Plunge into the neon abyss & respawn back on track!
+          player.isFalling = true;
+          player.fallTimer = 1.15;
+          player.isDrifting = false;
+          elDriftInd.classList.remove('active');
+          player.fallPos.copy(player.worldPos);
+          player.fallVel
+            .copy(player.worldTan).multiplyScalar(worldSpeed * 0.65)
+            .addScaledVector(player.worldBin, player.latVel * 0.85)
+            .addScaledVector(player.worldNorm, -8);
+          audio.playFall();
+          showToast('OFF TRACK! RESPAWNING...', '#ff2e63');
+        }
+
+        // Snappy arcade visual tilt
+        const latNorm = THREE.MathUtils.clamp(player.latVel / maxLatSpeed, -1, 1);
+        const targetRoll = -steerInput * (player.isDrifting ? 0.42 : 0.30) - latNorm * 0.16;
+        const targetYaw = player.isDrifting
+          ? (-steerInput * 0.44 - latNorm * 0.12)
+          : (-steerInput * 0.16 - latNorm * 0.08);
+        player.visualRoll += (targetRoll - player.visualRoll) * (1 - Math.exp(-12 * dt));
+        player.visualPitch += (pitchTarget - player.visualPitch) * (1 - Math.exp(-9 * dt));
+        player.visualYaw += (targetYaw - player.visualYaw) * (1 - Math.exp(-12 * dt));
+
+        // Advance player along spline
+        player.prevT = player.t;
+        const deltaT = (worldSpeed * dt) / TRACK_LENGTH;
+        player.t = (player.t + deltaT) % 1;
       }
-
-      // Snappy arcade visual tilt (bank into turns + dramatic drift yaw)
-      const latNorm = THREE.MathUtils.clamp(player.latVel / maxLatSpeed, -1, 1);
-      const targetRoll = -steerInput * (player.isDrifting ? 0.42 : 0.30) - latNorm * 0.16;
-      const targetYaw = player.isDrifting
-        ? (-steerInput * 0.44 - latNorm * 0.12)
-        : (-steerInput * 0.16 - latNorm * 0.08);
-      player.visualRoll += (targetRoll - player.visualRoll) * (1 - Math.exp(-12 * dt));
-      player.visualPitch += (pitchTarget - player.visualPitch) * (1 - Math.exp(-9 * dt));
-      player.visualYaw += (targetYaw - player.visualYaw) * (1 - Math.exp(-12 * dt));
-
-      // Advance player along spline
-      player.prevT = player.t;
-      const deltaT = (worldSpeed * dt) / TRACK_LENGTH;
-      player.t = (player.t + deltaT) % 1;
 
       // Lap completion check
       if (player.prevT > 0.85 && player.t < 0.15) {
@@ -2488,16 +2631,19 @@
       updateRacerTransforms(dt, elapsed);
 
       // Drift sparks & dual neon ribbon trails
-      if (player.isDrifting) {
+      const isBoostingNow = player.boostTimer > 0 && !player.isFalling;
+      if (player.isDrifting && !player.isFalling) {
         spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 3);
       }
-      const trailColor = isBoosting ? 0xff2eb9 : (player.isDrifting ? 0xffe600 : 0x00f6ff);
-      const trailWidth = isBoosting ? 0.42 : (player.isDrifting ? 0.34 : 0.18);
-      const trailOpacity = 0.22 + (player.speedKmh / MAX_BOOST_KMH) * 0.55;
-      const rearL = player.worldPos.clone().addScaledVector(player.worldBin, -0.52).addScaledVector(player.worldTan, -2.1);
-      const rearR = player.worldPos.clone().addScaledVector(player.worldBin,  0.52).addScaledVector(player.worldTan, -2.1);
-      updateTrail(trailLeft, rearL, player.worldNorm, trailWidth, trailColor, trailOpacity);
-      updateTrail(trailRight, rearR, player.worldNorm, trailWidth, trailColor, trailOpacity);
+      if (!player.isFalling) {
+        const trailColor = isBoostingNow ? 0xff2eb9 : (player.isDrifting ? 0xffe600 : 0x00f6ff);
+        const trailWidth = isBoostingNow ? 0.42 : (player.isDrifting ? 0.34 : 0.18);
+        const trailOpacity = 0.22 + (player.speedKmh / MAX_BOOST_KMH) * 0.55;
+        const rearL = player.worldPos.clone().addScaledVector(player.worldBin, -0.52).addScaledVector(player.worldTan, -2.1);
+        const rearR = player.worldPos.clone().addScaledVector(player.worldBin,  0.52).addScaledVector(player.worldTan, -2.1);
+        updateTrail(trailLeft, rearL, player.worldNorm, trailWidth, trailColor, trailOpacity);
+        updateTrail(trailRight, rearR, player.worldNorm, trailWidth, trailColor, trailOpacity);
+      }
 
       // Update HUD
       let rank = 1;
@@ -2506,7 +2652,7 @@
       }
       elPos.textContent = String(rank);
       elSpeed.textContent = String(Math.round(player.speedKmh));
-      elSpeed.classList.toggle('boost-hot', isBoosting);
+      elSpeed.classList.toggle('boost-hot', isBoostingNow);
       elBoostFill.style.width = `${Math.round(player.boostMeter)}%`;
       elRaceTime.textContent = formatTime(raceElapsed);
     }
