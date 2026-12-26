@@ -356,11 +356,11 @@ pub extern "C" fn step_player_physics(
             speed_kmh -= 155.0 * dt;
         }
 
-        // Smooth, weighted steering wheel response (eliminates twitchy over-sensitivity!)
-        let steer_resp = if steer.abs() > 0.01 { 5.8 } else { 6.8 };
+        // Responsive, balanced arcade steering (crisp enough for hairpins, smooth on light taps)
+        let steer_resp = if steer.abs() > 0.01 { 8.2 } else { 7.5 };
         steer_smooth += (steer - steer_smooth) * (1.0 - (-steer_resp * dt).exp());
-        // Progressive curve: gentle micro-corrections on light taps, confident carve on sustained hold
-        let steer_shaped = steer_smooth * (0.42 + 0.58 * steer_smooth.abs());
+        // Mild progressive curve: clean micro-adjustments on taps, strong turn-in when held
+        let steer_shaped = steer_smooth * (0.62 + 0.38 * steer_smooth.abs());
 
         // --- FLUID DRIFT-LOCK WITH 3-TIER TURBO ---
         let can_drift = drift_held != 0 && speed_kmh > 175.0;
@@ -417,33 +417,50 @@ pub extern "C" fn step_player_physics(
         let turn_rate = (ahead[3] * cur[9] + ahead[4] * cur[10] + ahead[5] * cur[11]) / 12.0;
 
         let world_speed = speed_kmh * kmh_to_units;
-        let speed_factor = (speed_kmh / 180.0).clamp(0.18, 1.0);
+        let speed_factor = (speed_kmh / 165.0).clamp(0.22, 1.0);
 
-        // --- CALM, WEIGHTED CONTINUOUS ARCADE STEERING (PRECISE & CONTROLLABLE!) ---
-        let turn_authority = if is_drifting { 1.15 } else { 0.78 };
-        let max_angle = if is_drifting { 0.46 } else { 0.32 };
+        // --- BALANCED ARCADE STEERING (RESPONSIVE CORNERING + SMOOTH CONTROL) ---
+        let turn_authority = if is_drifting { 1.58 } else { 1.18 };
+        let max_angle = if is_drifting { 0.56 } else { 0.42 };
 
         car_angle += steer_shaped * turn_authority * speed_factor * dt;
 
         // If drifting, maintain a smooth base drift carve that you can tighten or widen with steer
         if is_drifting {
-            let drift_bias = drift_dir * 0.22;
+            let drift_bias = drift_dir * 0.25;
             car_angle += (drift_bias - car_angle) * (1.0 - (-1.6 * dt).exp());
         } else if steer.abs() < 0.05 {
-            // Natural aerodynamic self-stabilization (1.15/s) — never snaps to center of track, just straightens heading smoothly!
-            car_angle *= (-1.15 * dt).exp();
+            // Smooth aerodynamic straightening (1.25/s) — never snaps to center of track!
+            car_angle *= (-1.25 * dt).exp();
         }
 
-        // Road curves underneath the car: balanced so corners feel readable and rewarding
-        car_angle -= turn_rate * world_speed * 0.72 * dt;
+        // Fair road curvature push (0.48) so corners feel exciting without flinging you off the edge
+        car_angle -= turn_rate * world_speed * 0.48 * dt;
         car_angle = car_angle.clamp(-max_angle, max_angle);
 
         // True forward-vector projection onto track (lateral = sin(angle) * speed, forward = cos(angle) * speed)
-        let lat_vel = car_angle.sin() * world_speed;
+        let mut lat_vel = car_angle.sin() * world_speed;
         let fwd_vel = car_angle.cos() * world_speed;
+
+        // Anti-Gravity Magnetic Edge Cushion on open-edge sections:
+        // Softly resists outward drift near the lip so you can recover instead of falling by accident!
+        if has_barrier == 0 && lateral.abs() > half_width - 2.0 {
+            let edge_sign = if lateral >= 0.0 { 1.0 } else { -1.0 };
+            let moving_outward = (lat_vel >= 0.0) == (edge_sign >= 0.0);
+            if moving_outward {
+                // Soft magnetic drag slows outward slide near the edge
+                lat_vel *= 0.58;
+                car_angle -= edge_sign * 0.55 * dt;
+            }
+            // Extra recovery grip if player is actively steering back toward the track
+            if (steer * edge_sign) < -0.1 {
+                car_angle -= edge_sign * 0.65 * dt;
+            }
+        }
+
         lateral += lat_vel * dt;
 
-        // Barrier collision vs open-edge drop-off
+        // Barrier collision vs forgiving open-edge drop-off (hover-wing overhang = +1.85 units)
         let wall_sign = if lateral >= 0.0 { 1.0 } else { -1.0 };
         if has_barrier != 0 {
             if lateral.abs() >= margin {
@@ -470,20 +487,20 @@ pub extern "C" fn step_player_physics(
                     events |= 2;
                 }
             }
-        } else if lateral.abs() > half_width + 0.55 {
+        } else if lateral.abs() > half_width + 1.85 {
             drift_dir = 0.0;
             drift_charge = 0.0;
             events |= 4;
         }
 
         // Visual orientation matches the actual car_angle so nose points EXACTLY where you're driving!
-        let extra_drift_yaw = if is_drifting { -drift_dir * 0.20 } else { 0.0 };
+        let extra_drift_yaw = if is_drifting { -drift_dir * 0.22 } else { 0.0 };
         let t_yaw = -car_angle * 1.15 + extra_drift_yaw;
-        let t_roll = -steer_smooth * (if is_drifting { 0.28 } else { 0.20 }) - car_angle * 0.20;
+        let t_roll = -steer_smooth * (if is_drifting { 0.30 } else { 0.22 }) - car_angle * 0.20;
 
-        v_roll += (t_roll - v_roll) * (1.0 - (-8.5 * dt).exp());
-        v_pitch += (pitch_target - v_pitch) * (1.0 - (-8.5 * dt).exp());
-        v_yaw += (t_yaw - v_yaw) * (1.0 - (-10.0 * dt).exp());
+        v_roll += (t_roll - v_roll) * (1.0 - (-9.5 * dt).exp());
+        v_pitch += (pitch_target - v_pitch) * (1.0 - (-9.0 * dt).exp());
+        v_yaw += (t_yaw - v_yaw) * (1.0 - (-11.0 * dt).exp());
 
         // Advance spline t along forward component
         t = (t + (fwd_vel * dt) / track_length) % 1.0;

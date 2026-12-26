@@ -666,11 +666,11 @@
     const trackCurve = new THREE.CatmullRomCurve3(rawControlPoints, true, 'catmullrom', 0.45);
     const TRACK_LENGTH = trackCurve.getLength();
 
-    // Open-edge no-barrier zones (u in [0, 1]): no side rails, fall off into the abyss if you go wide!
+    // Open-edge no-barrier zones (u in [0, 1]): thrilling open skyway stretches with guide rails on sharpest entries/exits
     const NO_BARRIER_ZONES = [
-      [0.075, 0.185],  // High-speed S-chicane climb
-      [0.465, 0.605],  // Canyon switchback hairpins
-      [0.855, 0.955]   // Final open-edge S-descent chicane
+      [0.095, 0.160],  // High-speed skyway climb
+      [0.495, 0.560],  // Canyon switchback stretch
+      [0.880, 0.935]   // Final open-edge S-descent
     ];
     function hasBarrier(u) {
       const w = ((u % 1) + 1) % 1;
@@ -2880,10 +2880,10 @@
 
         const worldSpeed = player.speedKmh * KMH_TO_UNITS;
 
-        // Calm, weighted Arcade Lateral Control — ZERO auto-centering!
-        const maxLatSpeed = player.isDrifting ? 22.0 : 14.5;
-        const steerAccel = player.isDrifting ? 7.5 : 8.5;
-        const glideDecay = player.isDrifting ? 3.0 : 5.2;
+        // Responsive, balanced Arcade Lateral Control — ZERO auto-centering!
+        const maxLatSpeed = player.isDrifting ? 28.0 : 19.5;
+        const steerAccel = player.isDrifting ? 11.0 : 12.0;
+        const glideDecay = player.isDrifting ? 3.2 : 5.4;
 
         if (steerInput !== 0) {
           const targetVel = steerInput * maxLatSpeed;
@@ -2892,14 +2892,14 @@
           player.latVel *= Math.exp(-glideDecay * dt);
         }
 
-        // Balanced arcade centrifugal corner slide
-        const centrifugalAccel = -turnRate * worldSpeed * worldSpeed * (player.isDrifting ? 0.24 : 0.34);
+        // Fair arcade centrifugal corner slide
+        const centrifugalAccel = -turnRate * worldSpeed * worldSpeed * (player.isDrifting ? 0.18 : 0.24);
         player.latVel += centrifugalAccel * dt;
         player.latVel = THREE.MathUtils.clamp(player.latVel, -42, 42);
 
         player.lateral += player.latVel * dt;
 
-        // Barrier collision vs. Open-Edge Drop-Off!
+        // Barrier collision vs. Forgiving Open-Edge Drop-Off!
         const wallSign = Math.sign(player.lateral);
         if (hasBarrier(player.t)) {
           if (Math.abs(player.lateral) >= margin) {
@@ -2925,7 +2925,7 @@
               spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
             }
           }
-        } else if (Math.abs(player.lateral) > HALF_WIDTH + 0.55) {
+        } else if (Math.abs(player.lateral) > HALF_WIDTH + 1.85) {
           // OPEN-EDGE DROP-OFF -> Plunge into the neon abyss & respawn back on track!
           player.isFalling = true;
           player.fallTimer = 1.15;
