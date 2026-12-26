@@ -812,31 +812,102 @@
            + tileNoise(u, v, baseFreq * 4) * 0.18;
     }
 
-    // Shared lightweight procedural brushed-metal noise map for rails, hull & pylons (high detail, zero PBR cost)
-    function createMetalNoiseTexture() {
-      const s = 128;
-      const c = document.createElement('canvas');
-      c.width = s; c.height = s;
-      const ctx = c.getContext('2d');
-      const img = ctx.createImageData(s, s);
-      const d = img.data;
+    // Fast seamless Sobel tangent-space Normal Map generator from any heightfield canvas
+    function heightCanvasToNormalCanvas(srcCanvas, strength = 2.6) {
+      const w = srcCanvas.width, h = srcCanvas.height;
+      const src = srcCanvas.getContext('2d').getImageData(0, 0, w, h).data;
+      const outC = document.createElement('canvas');
+      outC.width = w; outC.height = h;
+      const outCtx = outC.getContext('2d');
+      const outImg = outCtx.createImageData(w, h);
+      const dst = outImg.data;
+      const sampleH = (x, y) => src[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const tl = sampleH(x - 1, y - 1), t = sampleH(x, y - 1), tr = sampleH(x + 1, y - 1);
+          const l  = sampleH(x - 1, y),                             r  = sampleH(x + 1, y);
+          const bl = sampleH(x - 1, y + 1), b = sampleH(x, y + 1), br = sampleH(x + 1, y + 1);
+          const dx = (tr + 2 * r + br) - (tl + 2 * l + bl);
+          const dy = (bl + 2 * b + br) - (tl + 2 * t + tr);
+          let nx = -dx * strength;
+          let ny = -dy * strength;
+          let nz = 1.0;
+          const invLen = 1.0 / Math.hypot(nx, ny, nz);
+          nx *= invLen; ny *= invLen; nz *= invLen;
+          const i = (y * w + x) * 4;
+          dst[i]     = Math.round((nx * 0.5 + 0.5) * 255);
+          dst[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+          dst[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+          dst[i + 3] = 255;
+        }
+      }
+      outCtx.putImageData(outImg, 0, 0);
+      return outC;
+    }
+
+    // Shared 256x256 PBR Brushed-Titanium Aerospace Panel Kit (Albedo + Normal + Roughness)
+    function createPbrTitaniumKit() {
+      const s = 256;
+      const cCol = document.createElement('canvas');
+      const cHgt = document.createElement('canvas');
+      const cRgh = document.createElement('canvas');
+      cCol.width = cHgt.width = cRgh.width = s;
+      cCol.height = cHgt.height = cRgh.height = s;
+      const ctx = cCol.getContext('2d'), hCtx = cHgt.getContext('2d'), rCtx = cRgh.getContext('2d');
+      const colImg = ctx.createImageData(s, s), hgtImg = hCtx.createImageData(s, s), rghImg = rCtx.createImageData(s, s);
+      const cd = colImg.data, hd = hgtImg.data, rd = rghImg.data;
+
       for (let y = 0; y < s; y++) {
         for (let x = 0; x < s; x++) {
           const u = x / s, v = y / s;
-          const n = tileFbm(u, v, 8) * 0.55 + tileNoise(u * 2, v * 0.5, 16) * 0.45;
-          const g = Math.max(0, Math.min(255, Math.round(165 + (n - 0.5) * 95)));
+          const brush = tileNoise(u * 0.5, v * 4.0, 16) * 0.55 + tileFbm(u, v, 8) * 0.45;
+          const fine = hash2i(x, y, s);
+          const g = Math.max(120, Math.min(242, Math.round(188 + (brush - 0.5) * 62 + (fine - 0.5) * 16)));
+          const hv = Math.max(40, Math.min(235, Math.round(135 + (brush - 0.5) * 70 + (fine - 0.5) * 35)));
+          const rv = Math.max(45, Math.min(185, Math.round(92 + (brush - 0.5) * 58 + (fine - 0.5) * 24)));
           const i = (y * s + x) * 4;
-          d[i] = g; d[i + 1] = Math.min(255, g + 4); d[i + 2] = Math.min(255, g + 10); d[i + 3] = 255;
+          cd[i] = g; cd[i + 1] = Math.min(255, g + 3); cd[i + 2] = Math.min(255, g + 8); cd[i + 3] = 255;
+          hd[i] = hd[i + 1] = hd[i + 2] = hv; hd[i + 3] = 255;
+          rd[i] = rd[i + 1] = rd[i + 2] = rv; rd[i + 3] = 255;
         }
       }
-      ctx.putImageData(img, 0, 0);
-      const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(4, 120);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      return tex;
+      ctx.putImageData(colImg, 0, 0);
+      hCtx.putImageData(hgtImg, 0, 0);
+      rCtx.putImageData(rghImg, 0, 0);
+
+      // Aerospace panel seams & recessed rivets
+      for (const p of [0, 128]) {
+        ctx.fillStyle = 'rgba(42, 52, 66, 0.65)';
+        ctx.fillRect(0, p, s, 2);
+        ctx.fillRect(p, 0, 2, s);
+        hCtx.fillStyle = '#181818';
+        hCtx.fillRect(0, p, s, 3);
+        hCtx.fillRect(p, 0, 3, s);
+        rCtx.fillStyle = '#c8c8c8';
+        rCtx.fillRect(0, p, s, 3);
+        rCtx.fillRect(p, 0, 3, s);
+      }
+      const cNorm = heightCanvasToNormalCanvas(cHgt, 2.4);
+      const mk = (c, isColor, repX = 2, repY = 2) => {
+        const t = new THREE.CanvasTexture(c);
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(repX, repY);
+        if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 4);
+        return t;
+      };
+      return {
+        map: mk(cCol, true, 2, 2),
+        normalMap: mk(cNorm, false, 2, 2),
+        roughnessMap: mk(cRgh, false, 2, 2),
+        railMap: mk(cCol, true, 2, 90),
+        railNormal: mk(cNorm, false, 2, 90),
+        railRough: mk(cRgh, false, 2, 90)
+      };
     }
-    const metalNoiseTex = createMetalNoiseTexture();
+    const pbrTitanium = createPbrTitaniumKit();
+    const metalNoiseTex = pbrTitanium.railMap;
 
     function createTrackTextures() {
       const size = 512;
@@ -975,6 +1046,30 @@
       bCtx.fillRect(size * 0.24, 0, 3, size);
       bCtx.fillRect(size * 0.76, 0, 3, size);
 
+      // 4) METALNESS MAP: matte architectural composite deck (0.14) vs metallic titanium curbs (0.78) & magnetic center rails (0.92)
+      const cMetal = document.createElement('canvas');
+      cMetal.width = size; cMetal.height = size;
+      const mCtx = cMetal.getContext('2d');
+      mCtx.fillStyle = '#242424';
+      mCtx.fillRect(0, 0, size, size);
+      // Metallic side shoulders
+      mCtx.fillStyle = '#c8c8c8';
+      mCtx.fillRect(0, 0, 32, size);
+      mCtx.fillRect(size - 32, 0, 32, size);
+      // Metallic center magnetic trenches & spine
+      mCtx.fillStyle = '#ebebeb';
+      mCtx.fillRect(size * 0.5 - 20, 0, 40, size);
+      // Metallic cross-panel seams & latches
+      mCtx.fillStyle = '#a0a0a0';
+      for (let y = 0; y < size; y += 128) {
+        mCtx.fillRect(0, y, size, 5);
+        mCtx.fillRect(46, y + 18, 44, 7);
+        mCtx.fillRect(size - 90, y + 18, 44, 7);
+      }
+
+      // Generate true tangent-space Normal Map via Sobel filter on our heightfield!
+      const cNorm = heightCanvasToNormalCanvas(cBump, 3.2);
+
       const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy() || 8);
       const setupTex = (c, isColor) => {
         const t = new THREE.CanvasTexture(c);
@@ -987,8 +1082,9 @@
 
       return {
         map: setupTex(cCol, true),
-        bumpMap: setupTex(cBump, false),
-        roughnessMap: setupTex(cRough, false)
+        normalMap: setupTex(cNorm, false),
+        roughnessMap: setupTex(cRough, false),
+        metalnessMap: setupTex(cMetal, false)
       };
     }
 
@@ -1036,7 +1132,7 @@
         }
       }
 
-      // Top textured WipEout titanium-composite driving deck (strong tactile bump & noise roughness)
+      // Top 4-map PBR WipEout titanium-composite driving deck (Albedo + Normal + Roughness + Metalness)
       addRibbon({ x: -HALF_WIDTH, y: 0 }, { x: HALF_WIDTH, y: 0 }, { x: 0, y: 1 }, 1);
       const topGeo = new THREE.BufferGeometry();
       topGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -1046,16 +1142,17 @@
 
       const topMat = new THREE.MeshStandardMaterial({
         map: trackTex.map,
-        bumpMap: trackTex.bumpMap,
-        bumpScale: 0.58,
+        normalMap: trackTex.normalMap,
+        normalScale: new THREE.Vector2(1.35, 1.35),
         roughnessMap: trackTex.roughnessMap,
-        metalness: 0.24,
-        roughness: 0.68,
-        envMapIntensity: 0.95
+        metalnessMap: trackTex.metalnessMap,
+        metalness: 1.0,
+        roughness: 1.0,
+        envMapIntensity: 1.15
       });
       scene.add(new THREE.Mesh(topGeo, topMat));
 
-      // Sculpted slate-titanium underside & beveled edge hull (fast Lambert + procedural noise map for high FPS!)
+      // Sculpted slate-titanium underside & beveled edge hull
       positions.length = 0; normals.length = 0; uvs.length = 0; indices.length = 0;
       addRibbon({ x: HALF_WIDTH, y: -thickness }, { x: -HALF_WIDTH, y: -thickness }, { x: 0, y: -1 }, 1);
       addRibbon({ x: -HALF_WIDTH, y: -thickness }, { x: -HALF_WIDTH, y: 0.35 }, { x: -1, y: 0 }, 1);
@@ -1070,10 +1167,17 @@
       });
       scene.add(new THREE.Mesh(hullGeo, hullMat));
 
-      // Sculpted Tubular Silver-Titanium Side Bumpers ONLY where barriers exist; crisp orange warning trim on open edges!
+      // Sculpted Tubular Silver-Titanium PBR Side Bumpers ONLY where barriers exist; crisp orange warning trim on open edges!
       function buildSkywayRail(sideSign) {
-        const railMat = new THREE.MeshPhongMaterial({
-          color: 0xc5cedb, map: metalNoiseTex, specular: 0x6b7c93, shininess: 42
+        const railMat = new THREE.MeshStandardMaterial({
+          color: 0xd0d9e6,
+          map: pbrTitanium.railMap,
+          normalMap: pbrTitanium.railNormal,
+          normalScale: new THREE.Vector2(0.85, 0.85),
+          roughnessMap: pbrTitanium.railRough,
+          metalness: 0.72,
+          roughness: 0.85,
+          envMapIntensity: 1.1
         });
         const hazardMat = new THREE.MeshBasicMaterial({ color: 0xff7b29 });
 
@@ -1153,8 +1257,14 @@
       gantryGroup.quaternion.setFromRotationMatrix(gMat4);
 
       const pillarGeo = new THREE.BoxGeometry(1.4, 15, 2.2);
-      const whiteMetal = new THREE.MeshLambertMaterial({ color: 0xe2e9f2, map: metalNoiseTex });
-      const darkTrim = new THREE.MeshLambertMaterial({ color: 0x384557, map: metalNoiseTex });
+      const whiteMetal = new THREE.MeshStandardMaterial({
+        color: 0xe6edf5, map: pbrTitanium.map, normalMap: pbrTitanium.normalMap,
+        roughnessMap: pbrTitanium.roughnessMap, metalness: 0.58, roughness: 0.72, envMapIntensity: 1.15
+      });
+      const darkTrim = new THREE.MeshStandardMaterial({
+        color: 0x384557, map: pbrTitanium.map, normalMap: pbrTitanium.normalMap,
+        roughnessMap: pbrTitanium.roughnessMap, metalness: 0.76, roughness: 0.65, envMapIntensity: 1.1
+      });
       const leftPillar = new THREE.Mesh(pillarGeo, whiteMetal);
       leftPillar.position.set(-HALF_WIDTH - 0.7, 7.5, 0);
       const rightPillar = new THREE.Mesh(pillarGeo, whiteMetal);
@@ -1450,8 +1560,14 @@
 
     // Floating WipEout Hover-Drones / Sky-Cranes with Suspension Cables above track crests
     function buildSkyDrones() {
-      const hullMat = new THREE.MeshLambertMaterial({ color: 0xeef3f8, map: metalNoiseTex });
-      const darkMat = new THREE.MeshLambertMaterial({ color: 0x263242 });
+      const hullMat = new THREE.MeshStandardMaterial({
+        color: 0xeef3f8, map: pbrTitanium.map, normalMap: pbrTitanium.normalMap,
+        roughnessMap: pbrTitanium.roughnessMap, metalness: 0.52, roughness: 0.68, envMapIntensity: 1.15
+      });
+      const darkMat = new THREE.MeshStandardMaterial({
+        color: 0x263242, normalMap: pbrTitanium.normalMap,
+        roughnessMap: pbrTitanium.roughnessMap, metalness: 0.78, roughness: 0.62, envMapIntensity: 1.05
+      });
       const glowMat = new THREE.MeshBasicMaterial({ color: 0x3fa0ff });
       const cableMat = new THREE.MeshBasicMaterial({ color: 0x4b5c70, transparent: true, opacity: 0.65 });
 
@@ -1711,7 +1827,13 @@
     function createProceduralHoverCar(bodyHex, accentHex, isPlayer) {
       const group = new THREE.Group();
       const bodyMat = new THREE.MeshStandardMaterial({
-        color: bodyHex, metalness: 0.82, roughness: 0.24, envMapIntensity: 1.4
+        color: bodyHex,
+        normalMap: pbrTitanium.normalMap,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: pbrTitanium.roughnessMap,
+        metalness: 0.82,
+        roughness: 0.42,
+        envMapIntensity: 1.45
       });
       const canopyMat = new THREE.MeshStandardMaterial({
         color: 0x090d14, metalness: 0.92, roughness: 0.10, envMapIntensity: 1.8
