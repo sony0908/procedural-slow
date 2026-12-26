@@ -2716,15 +2716,15 @@
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6.0 * dt));
       camera.updateProjectionMatrix();
 
-      // Camión-de-Nieve inspired spring-lagged chase camera anchored to the CURVED spline behind the car
-      // (prevents camera from ever clipping underneath the track on steep climbs or concave loops!)
+      // Car-locked chase camera anchored to the curved spline behind the car:
+      // Follows your true lateral lane (100%) and turns smoothly into corners with zero crab-walking!
       const carHeading = player.latVel || 0;
-      camYawSmooth += (carHeading - camYawSmooth) * Math.min(1, dt * 3.8);
-      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-7.5 * dt));
+      camYawSmooth += (carHeading - camYawSmooth) * (1 - Math.exp(-8.5 * dt));
+      camLatSmooth += (player.lateral - camLatSmooth) * (1 - Math.exp(-13.5 * dt));
 
-      const followDist = 6.5 - (isBoosting ? 0.3 : 0);
+      const followDist = 6.4 - (isBoosting ? 0.3 : 0);
       const followHeight = 2.55;
-      const lagSide = -Math.sin(camYawSmooth * 0.58) * followDist * 0.65;
+      const lagSide = -Math.sin(camYawSmooth) * followDist * 0.42;
 
       // Sample the actual curved track behind the player so climbs lift the camera automatically!
       sampleTrack(player.t - followDist / TRACK_LENGTH, _sPos, _sTan, _sNorm, _sBin);
@@ -2732,7 +2732,7 @@
         .addScaledVector(_sBin, camLatSmooth + lagSide)
         .addScaledVector(_sNorm, HOVER_BASE + followHeight);
 
-      const posLerp = 1 - Math.exp(-10.5 * dt);
+      const posLerp = 1 - Math.exp(-13.0 * dt);
       camPosSmooth.lerp(_camTargetPos, posLerp);
 
       // Multi-point anti-clipping guarantee across the entire camera-to-car span (zero underside glitches!)
@@ -2746,17 +2746,17 @@
         }
       }
 
-      // Look ahead over the car's hood & into the drift direction
+      // Look straight down the car's lane & into the active turn direction
       const lookAheadT = player.t + 18 / TRACK_LENGTH;
       sampleTrack(lookAheadT, _sPos, _sTan, _sNorm, _sBin);
       _camLookAt.copy(_sPos)
-        .addScaledVector(_sBin, camLatSmooth * 0.72 + Math.sin(carHeading) * 3.2)
+        .addScaledVector(_sBin, camLatSmooth + Math.sin(camYawSmooth) * 4.5)
         .addScaledVector(_sNorm, 1.35);
 
       _camLookMat.lookAt(camPosSmooth, _camLookAt, player.worldNorm);
       _camTargetQuat.setFromRotationMatrix(_camLookMat);
 
-      const rotLerp = 1 - Math.exp(-9.5 * dt);
+      const rotLerp = 1 - Math.exp(-12.0 * dt);
       camQuatSmooth.slerp(_camTargetQuat, rotLerp);
 
       camera.position.copy(camPosSmooth);
@@ -2962,7 +2962,7 @@
           player.driftCharge = ps[6];
           player.driftDir = ps[7];
           player.steerSmooth = ps[8];
-          player.isDrifting = Math.abs(player.driftDir) > 0.5 || Math.abs(ps[14]) > 6.5;
+          player.isDrifting = false;
           player.driftTier = ps[13] | 0;
           player.visualRoll = ps[9];
           player.visualPitch = ps[10];
