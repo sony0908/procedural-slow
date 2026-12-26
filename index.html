@@ -27,13 +27,36 @@
       display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
     }
     .hud-panel {
-      background: linear-gradient(135deg, rgba(6, 14, 34, 0.78), rgba(14, 6, 30, 0.65));
+      background: linear-gradient(135deg, rgba(6, 14, 34, 0.86), rgba(14, 6, 30, 0.78));
       border: 1px solid rgba(0, 240, 255, 0.35);
-      box-shadow: 0 0 18px rgba(0, 240, 255, 0.16), inset 0 0 12px rgba(0, 240, 255, 0.08);
-      backdrop-filter: blur(6px);
+      box-shadow: 0 0 14px rgba(0, 240, 255, 0.14);
       padding: 10px 18px;
       clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
     }
+    #perf-bar {
+      position: fixed; left: 24px; top: 86px; z-index: 25;
+      display: flex; align-items: center; gap: 10px;
+      background: rgba(4, 10, 24, 0.84);
+      border: 1px solid rgba(0, 240, 255, 0.35);
+      padding: 5px 10px; font-size: 11px; font-weight: 800;
+      letter-spacing: 1px; font-variant-numeric: tabular-nums;
+      pointer-events: auto;
+    }
+    #fps-val { color: #00ff9d; min-width: 54px; }
+    #fps-val.mid { color: #ffd000; }
+    #fps-val.low { color: #ff3b5c; }
+    #engine-badge {
+      padding: 1px 6px; border-radius: 2px;
+      background: rgba(255, 110, 40, 0.2); border: 1px solid rgba(255, 130, 50, 0.55);
+      color: #ffb074; font-size: 10px;
+    }
+    #btn-gfx {
+      cursor: pointer; background: rgba(0, 240, 255, 0.14);
+      border: 1px solid rgba(0, 240, 255, 0.5); color: #bdf8ff;
+      font-size: 10px; font-weight: 800; letter-spacing: 1px;
+      padding: 2px 7px; font-family: inherit;
+    }
+    #btn-gfx:hover { background: rgba(0, 240, 255, 0.3); }
     .hud-label {
       font-size: 10px; letter-spacing: 2.5px; text-transform: uppercase;
       color: rgba(130, 230, 255, 0.78); margin-bottom: 2px;
@@ -283,7 +306,7 @@
       <div class="controls-hint">
         <kbd>W</kbd>/<kbd>↑</kbd> Accel &nbsp; <kbd>S</kbd>/<kbd>↓</kbd> Brake &nbsp;
         <kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> Steer<br />
-        <kbd>SHIFT</kbd> Drift (release for turbo) &nbsp; <kbd>SPACE</kbd> Boost &nbsp; <kbd>R</kbd> Reset
+        <kbd>SHIFT</kbd> Drift &nbsp; <kbd>SPACE</kbd> Boost &nbsp; <kbd>R</kbd> Reset &nbsp; <kbd>Q</kbd> Graphics
       </div>
 
       <div class="speed-cluster">
@@ -300,6 +323,13 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <div id="perf-bar">
+    <span id="fps-val">-- FPS</span>
+    <span id="ms-val">-- ms</span>
+    <span id="engine-badge">JS</span>
+    <button id="btn-gfx" title="Toggle Graphics Mode (Q)">GFX: FAST</button>
   </div>
 
   <div id="countdown">3</div>
@@ -356,39 +386,38 @@
     const canvas = document.getElementById('game-canvas');
     const renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: false,
+      antialias: true,
       powerPreference: 'high-performance',
       stencil: false
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-    renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.15;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x030612);
-    scene.fog = new THREE.FogExp2(0x040818, 0.0019);
+    scene.fog = new THREE.FogExp2(0x040818, 0.0018);
 
-    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.35, 1900);
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.35, 1750);
 
     const composer = new EffectComposer(renderer);
     const renderPass = new RenderPass(scene, camera);
     composer.addPass(renderPass);
 
+    // Half-res bloom for 4x lower GPU fill-rate when enabled
     const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.85,  // strength
-      0.42,  // radius
-      0.58   // threshold
+      new THREE.Vector2(Math.floor(window.innerWidth * 0.5), Math.floor(window.innerHeight * 0.5)),
+      0.55,  // cleaner, subtle neon glow
+      0.35,  // radius
+      0.68   // threshold
     );
     composer.addPass(bloomPass);
 
     const CinematicShader = {
       uniforms: {
         tDiffuse: { value: null },
-        uAberration: { value: 0.0012 },
-        uVignette: { value: 0.36 },
+        uAberration: { value: 0.001 },
+        uVignette: { value: 0.32 },
         uTime: { value: 0 }
       },
       vertexShader: `
@@ -406,21 +435,44 @@
         void main() {
           vec2 dir = vUv - 0.5;
           float dist = length(dir);
-          vec2 offset = dir * dist * uAberration * 2.4;
+          vec2 offset = dir * dist * uAberration * 2.2;
           float r = texture2D(tDiffuse, vUv + offset).r;
           float g = texture2D(tDiffuse, vUv).g;
           float b = texture2D(tDiffuse, vUv - offset).b;
           vec3 col = vec3(r, g, b);
-          // Subtle cyberpunk cool/magenta split-tone contrast
-          col = pow(max(col, 0.0), vec3(1.03, 1.01, 0.99));
-          float vig = smoothstep(0.95, 0.28, dist * (1.0 + uVignette));
-          col *= mix(1.0, vig, 0.72);
+          float vig = smoothstep(0.96, 0.30, dist * (1.0 + uVignette));
+          col *= mix(1.0, vig, 0.65);
           gl_FragColor = vec4(col, 1.0);
         }
       `
     };
     const cinematicPass = new ShaderPass(CinematicShader);
     composer.addPass(cinematicPass);
+
+    // Graphics Quality Modes: FAST (direct render, 0 post-FX overhead) -> BLOOM (half-res bloom) -> ULTRA
+    const GFX_MODES = ['FAST', 'BLOOM', 'ULTRA'];
+    let gfxModeIdx = 0; // Default FAST for maximum smoothness & crisp look
+    const elBtnGfx = document.getElementById('btn-gfx');
+    function applyGfxMode() {
+      const mode = GFX_MODES[gfxModeIdx];
+      elBtnGfx.textContent = `GFX: ${mode}`;
+      const dpr = window.devicePixelRatio || 1;
+      const targetPr = mode === 'FAST' ? Math.min(dpr, 1.15) : (mode === 'BLOOM' ? Math.min(dpr, 1.25) : Math.min(dpr, 1.5));
+      renderer.setPixelRatio(targetPr);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+      bloomPass.resolution.set(
+        Math.floor(window.innerWidth * (mode === 'ULTRA' ? 0.75 : 0.5)),
+        Math.floor(window.innerHeight * (mode === 'ULTRA' ? 0.75 : 0.5))
+      );
+      bloomPass.enabled = mode !== 'FAST';
+      cinematicPass.enabled = mode === 'ULTRA';
+    }
+    applyGfxMode();
+    elBtnGfx.addEventListener('click', () => {
+      gfxModeIdx = (gfxModeIdx + 1) % GFX_MODES.length;
+      applyGfxMode();
+    });
 
     // =========================================================================
     // 2. PROCEDURAL NEON ENVIRONMENT MAP (FOR WET PLANAR/PBR REFLECTIONS)
@@ -1078,19 +1130,16 @@
     }
     buildCityFloor();
 
-    // 2,200 Instanced Skyscrapers + 360 Neon Signs
+    // 2,200 Instanced Skyscrapers + 360 Neon Signs (Fast Lambert + Emissive Window Map)
     function buildInstancedCity() {
       const BUILDING_COUNT = 2200;
       const winTex = createBuildingWindowTexture();
       const bGeo = new THREE.BoxGeometry(1, 1, 1);
-      const bMat = new THREE.MeshStandardMaterial({
-        color: 0x16223d,
+      const bMat = new THREE.MeshLambertMaterial({
+        color: 0x162442,
         emissive: 0xffffff,
         emissiveMap: winTex,
-        emissiveIntensity: 0.95,
-        metalness: 0.72,
-        roughness: 0.32,
-        envMapIntensity: 1.3
+        emissiveIntensity: 0.85
       });
       const buildings = new THREE.InstancedMesh(bGeo, bMat, BUILDING_COUNT);
       buildings.frustumCulled = false;
@@ -1132,7 +1181,6 @@
         col.setHex(tintPalette[placed % tintPalette.length]);
         buildings.setColorAt(placed, col);
 
-        // Attach glowing neon rooftop/facade billboard to select towers
         if (signIdx < signCount && h > 70 && Math.random() < 0.25) {
           const side = Math.floor(Math.random() * 4);
           const sw = 8 + Math.random() * 14;
@@ -1164,30 +1212,17 @@
     }
     buildInstancedCity();
 
-    // Instanced Trackside Light Pylons + Volumetric Light Cones
+    // Instanced Trackside Neon Light Pylons (crisp, zero volumetric overdraw!)
     function buildTracksideLights() {
-      const count = 90;
+      const count = 80;
       const total = count * 2;
       const poleGeo = new THREE.BoxGeometry(0.32, 6.2, 0.32);
-      const poleMat = new THREE.MeshStandardMaterial({ color: 0x121c33, metalness: 0.9, roughness: 0.3 });
+      const poleMat = new THREE.MeshLambertMaterial({ color: 0x16223d });
       const poles = new THREE.InstancedMesh(poleGeo, poleMat, total);
 
-      const lampGeo = new THREE.BoxGeometry(0.9, 0.3, 1.4);
+      const lampGeo = new THREE.BoxGeometry(1.1, 0.32, 1.5);
       const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
       const lamps = new THREE.InstancedMesh(lampGeo, lampMat, total);
-
-      // Volumetric light cones (additive soft cone)
-      const coneGeo = new THREE.ConeGeometry(4.2, 10.5, 10, 1, true);
-      coneGeo.translate(0, -5.25, 0);
-      const coneMat = new THREE.MeshBasicMaterial({
-        color: 0x45e8ff,
-        transparent: true,
-        opacity: 0.085,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide
-      });
-      const cones = new THREE.InstancedMesh(coneGeo, coneMat, total);
 
       const dummy = new THREE.Object3D();
       const m4 = new THREE.Matrix4();
@@ -1218,27 +1253,15 @@
           lamps.setMatrixAt(idx, dummy.matrix);
           lamps.setColorAt(idx, side < 0 ? cyan : pink);
 
-          // Cone tilted slightly inward toward track
-          dummy.position.copy(p)
-            .addScaledVector(b, side * (HALF_WIDTH - 0.1))
-            .addScaledVector(n, 6.0);
-          dummy.rotateZ(side * 0.25);
-          dummy.updateMatrix();
-          cones.setMatrixAt(idx, dummy.matrix);
-          cones.setColorAt(idx, side < 0 ? cyan : pink);
-
           idx++;
         }
       }
       poles.count = idx;
       lamps.count = idx;
-      cones.count = idx;
       poles.instanceMatrix.needsUpdate = true;
       lamps.instanceMatrix.needsUpdate = true;
       lamps.instanceColor.needsUpdate = true;
-      cones.instanceMatrix.needsUpdate = true;
-      cones.instanceColor.needsUpdate = true;
-      scene.add(poles, lamps, cones);
+      scene.add(poles, lamps);
     }
     buildTracksideLights();
 
@@ -1271,7 +1294,15 @@
       scene.add(trafficMesh);
     }
 
+    let wasmEngine = null;
+
     function updateFlyingTraffic(dt) {
+      if (wasmEngine) {
+        wasmEngine.exports.step_traffic(dt);
+        trafficMesh.instanceMatrix.array.set(wasmEngine.trafficMatrices);
+        trafficMesh.instanceMatrix.needsUpdate = true;
+        return;
+      }
       for (let i = 0; i < TRAFFIC_COUNT; i++) {
         const d = trafficData[i];
         d.pos += d.speed * dt;
@@ -1293,9 +1324,9 @@
     }
 
     // =========================================================================
-    // 8. RAIN PARTICLES & HIGH-SPEED MOTION STREAKS (CAMERA-SPACE)
+    // 8. RAIN PARTICLES & HIGH-SPEED MOTION STREAKS (RUST WASM ACCELERATED)
     // =========================================================================
-    const RAIN_COUNT = 1600;
+    const RAIN_COUNT = 900;
     const rainGeo = new THREE.BufferGeometry();
     const rainPositions = new Float32Array(RAIN_COUNT * 6);
     const rainOffsets = new Float32Array(RAIN_COUNT * 3);
@@ -1306,7 +1337,7 @@
     }
     rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
     const rainMat = new THREE.LineBasicMaterial({
-      color: 0x8ae8ff, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false
+      color: 0x8ae8ff, transparent: true, opacity: 0.30, blending: THREE.AdditiveBlending, depthWrite: false
     });
     const rainLines = new THREE.LineSegments(rainGeo, rainMat);
     rainLines.frustumCulled = false;
@@ -1333,30 +1364,33 @@
     scene.add(camera);
 
     function updateRainAndSpeedLines(dt, speedNorm, isBoosting) {
-      // Rain in camera local-ish world box
       const posAttr = rainGeo.attributes.position;
-      const arr = posAttr.array;
       const camPos = camera.position;
-      const fall = 95 * dt;
-      const streakZ = 1.4 + speedNorm * 4.5;
-
-      for (let i = 0; i < RAIN_COUNT; i++) {
-        let rx = rainOffsets[i * 3];
-        let ry = rainOffsets[i * 3 + 1] - fall;
-        let rz = rainOffsets[i * 3 + 2] + (30 + speedNorm * 140) * dt;
-        if (ry < -38) ry += 76;
-        if (rz > 14) rz -= 108;
-        rainOffsets[i * 3 + 1] = ry;
-        rainOffsets[i * 3 + 2] = rz;
-
-        const wx = camPos.x + rx;
-        const wy = camPos.y + ry;
-        const wz = camPos.z + rz;
-        const idx = i * 6;
-        arr[idx] = wx; arr[idx + 1] = wy; arr[idx + 2] = wz;
-        arr[idx + 3] = wx; arr[idx + 4] = wy + 1.8; arr[idx + 5] = wz - streakZ * 0.25;
+      if (wasmEngine) {
+        wasmEngine.exports.step_rain(dt, camPos.x, camPos.y, camPos.z, speedNorm);
+        posAttr.array.set(wasmEngine.rainVerts);
+        posAttr.needsUpdate = true;
+      } else {
+        const arr = posAttr.array;
+        const fall = 95 * dt;
+        const streakZ = 1.4 + speedNorm * 4.5;
+        for (let i = 0; i < RAIN_COUNT; i++) {
+          let rx = rainOffsets[i * 3];
+          let ry = rainOffsets[i * 3 + 1] - fall;
+          let rz = rainOffsets[i * 3 + 2] + (30 + speedNorm * 140) * dt;
+          if (ry < -38) ry += 76;
+          if (rz > 14) rz -= 108;
+          rainOffsets[i * 3 + 1] = ry;
+          rainOffsets[i * 3 + 2] = rz;
+          const wx = camPos.x + rx;
+          const wy = camPos.y + ry;
+          const wz = camPos.z + rz;
+          const idx = i * 6;
+          arr[idx] = wx; arr[idx + 1] = wy; arr[idx + 2] = wz;
+          arr[idx + 3] = wx; arr[idx + 4] = wy + 1.8; arr[idx + 5] = wz - streakZ * 0.25;
+        }
+        posAttr.needsUpdate = true;
       }
-      posAttr.needsUpdate = true;
 
       // Camera-space radial speed lines
       const intensity = Math.max(0, (speedNorm - 0.52) / 0.48) + (isBoosting ? 0.55 : 0);
@@ -1660,21 +1694,20 @@
       wrapper.rotation.y = Math.PI;
       survoltTemplate = wrapper;
 
-      // Upgrade all active racers (player + 7 AI) to the Anti-Gravity Citroën DS Survolt!
-      racers.forEach(r => {
-        r.visualPivot.clear();
-        const upgraded = buildSurvoltClone(r.bodyHex, r.accentHex, r.isPlayer);
-        r.visualPivot.add(upgraded.root);
-        r.repulsorJets = upgraded.repulsorJets;
-        r.flames = upgraded.flames;
-        r.flameMat = upgraded.flameMat;
-      });
+      // Upgrade Player car to the detailed Anti-Gravity Citroën DS Survolt!
+      // Keep 7 AI rivals as lightweight stylized hovercars to save ~400 draw calls/frame for 60 FPS.
+      player.visualPivot.clear();
+      const upgraded = buildSurvoltClone(player.bodyHex, player.accentHex, true);
+      player.visualPivot.add(upgraded.root);
+      player.repulsorJets = upgraded.repulsorJets;
+      player.flames = upgraded.flames;
+      player.flameMat = upgraded.flameMat;
 
       statusEl.textContent = 'Citroën DS Survolt Anti-Gravity Conversion Active ✓';
     }
 
     // =========================================================================
-    // 10. SPARKS & NEON DRIFT RIBBON TRAILS
+    // 10. SPARKS & NEON DRIFT RIBBON TRAILS (RUST WASM ACCELERATED)
     // =========================================================================
     const MAX_SPARKS = 180;
     const sparkPositions = new Float32Array(MAX_SPARKS * 3);
@@ -1692,6 +1725,16 @@
     let sparkCursor = 0;
 
     function spawnSparks(origin, tangent, normal, binormal, count = 4) {
+      if (wasmEngine) {
+        wasmEngine.exports.spawn_sparks(
+          origin.x, origin.y, origin.z,
+          tangent.x, tangent.y, tangent.z,
+          normal.x, normal.y, normal.z,
+          binormal.x, binormal.y, binormal.z,
+          count
+        );
+        return;
+      }
       for (let i = 0; i < count; i++) {
         const idx = sparkCursor;
         sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
@@ -1707,6 +1750,12 @@
     }
 
     function updateSparks(dt) {
+      if (wasmEngine) {
+        wasmEngine.exports.step_sparks(dt);
+        sparkGeo.attributes.position.array.set(wasmEngine.sparkPos);
+        sparkGeo.attributes.position.needsUpdate = true;
+        return;
+      }
       for (let i = 0; i < MAX_SPARKS; i++) {
         if (sparkLife[i] > 0) {
           sparkLife[i] -= dt;
@@ -2006,6 +2055,10 @@
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.drift = true;
       if (e.code === 'Space') keys.boost = true;
       if (e.code === 'KeyR' && raceState === 'RACING') resetPlayerOnTrack();
+      if (e.code === 'KeyQ') {
+        gfxModeIdx = (gfxModeIdx + 1) % GFX_MODES.length;
+        applyGfxMode();
+      }
     });
     window.addEventListener('keyup', e => {
       if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.up = false;
@@ -2389,8 +2442,75 @@
         const brakeInput = keys.down ? 1 : 0;
         const steerInput = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
 
-        if (player.wallHitShake > 0) player.wallHitShake = Math.max(0, player.wallHitShake - 1.8 * dt);
         if (player.wallToastCooldown > 0) player.wallToastCooldown = Math.max(0, player.wallToastCooldown - dt);
+
+        if (wasmEngine) {
+          const ps = wasmEngine.playerState;
+          ps[0] = player.t;
+          ps[1] = player.lateral;
+          ps[2] = player.latVel;
+          ps[3] = player.speedKmh;
+          ps[4] = player.boostMeter;
+          ps[5] = player.boostTimer;
+          ps[6] = player.driftCharge;
+          ps[7] = player.isDrifting ? 1 : 0;
+          ps[8] = player.wallHitShake;
+          ps[9] = player.visualRoll;
+          ps[10] = player.visualPitch;
+          ps[11] = player.visualYaw;
+
+          player.prevT = player.t;
+          wasmEngine.exports.step_player_physics(
+            dt, accelInput, brakeInput, steerInput,
+            keys.drift ? 1 : 0, keys.boost ? 1 : 0,
+            hasBarrier(player.t) ? 1 : 0,
+            margin, HALF_WIDTH, TRACK_LENGTH,
+            KMH_TO_UNITS, MAX_BASE_KMH, MAX_BOOST_KMH
+          );
+
+          player.t = ps[0];
+          player.lateral = ps[1];
+          player.latVel = ps[2];
+          player.speedKmh = ps[3];
+          player.boostMeter = ps[4];
+          player.boostTimer = ps[5];
+          player.driftCharge = ps[6];
+          player.isDrifting = ps[7] > 0.5;
+          player.wallHitShake = ps[8];
+          player.visualRoll = ps[9];
+          player.visualPitch = ps[10];
+          player.visualYaw = ps[11];
+          elDriftInd.classList.toggle('active', player.isDrifting);
+
+          const ev = ps[12] | 0;
+          if (ev & 16) { audio.playBoost(); showToast('PLASMA BOOST!', '#ff47d1'); }
+          if (ev & 8)  { audio.playBoost(); showToast('DRIFT TURBO!', '#ffe600'); }
+          if (ev & 1) {
+            spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 14);
+            audio.playWallHit();
+            if (player.wallToastCooldown <= 0) {
+              showToast('WALL IMPACT -SPEED', '#ff3b5c');
+              player.wallToastCooldown = 0.9;
+            }
+          } else if (ev & 2) {
+            spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
+          }
+          if (ev & 4) {
+            const worldSpeed = player.speedKmh * KMH_TO_UNITS;
+            player.isFalling = true;
+            player.fallTimer = 1.15;
+            player.isDrifting = false;
+            elDriftInd.classList.remove('active');
+            player.fallPos.copy(player.worldPos);
+            player.fallVel
+              .copy(player.worldTan).multiplyScalar(worldSpeed * 0.65)
+              .addScaledVector(player.worldBin, player.latVel * 0.85)
+              .addScaledVector(player.worldNorm, -8);
+            audio.playFall();
+            showToast('OFF TRACK! RESPAWNING...', '#ff2e63');
+          }
+        } else {
+        if (player.wallHitShake > 0) player.wallHitShake = Math.max(0, player.wallHitShake - 1.8 * dt);
 
         // Trigger Boost with Space
         if (keys.boost && player.boostMeter >= 18 && player.boostTimer <= 0.05) {
@@ -2528,6 +2648,7 @@
         player.prevT = player.t;
         const deltaT = (worldSpeed * dt) / TRACK_LENGTH;
         player.t = (player.t + deltaT) % 1;
+        }
       }
 
       // Lap completion check
@@ -2677,28 +2798,109 @@
     }
 
     // =========================================================================
-    // 17. MAIN LOOP & RESIZE
+    // 17. RUST WEBASSEMBLY ENGINE LOADER, LIVE FPS COUNTER & MAIN LOOP
     // =========================================================================
+    async function initRustWasm() {
+      const badge = document.getElementById('engine-badge');
+      const urls = ['/assets/neon_physics.wasm', './public/assets/neon_physics.wasm', 'assets/neon_physics.wasm'];
+      let instance = null;
+      for (const url of urls) {
+        try {
+          const resp = await fetch(url);
+          if (!resp.ok) continue;
+          const bytes = await resp.arrayBuffer();
+          const mod = await WebAssembly.instantiate(bytes, {});
+          instance = mod.instance;
+          break;
+        } catch (_) { /* try next */ }
+      }
+      if (!instance) return;
+
+      const exp = instance.exports;
+      const mem = exp.memory.buffer;
+
+      // Upload 1,500 precomputed track frames into WASM linear memory once
+      const trackBuf = new Float32Array(mem, exp.get_track_frames_ptr(), TRACK_SAMPLES * 12);
+      for (let i = 0; i < TRACK_SAMPLES; i++) {
+        const b = i * 12;
+        const p = trackFrames.points[i];
+        const t = trackFrames.tangents[i];
+        const n = trackFrames.normals[i];
+        const bi = trackFrames.binormals[i];
+        trackBuf[b] = p.x; trackBuf[b + 1] = p.y; trackBuf[b + 2] = p.z;
+        trackBuf[b + 3] = t.x; trackBuf[b + 4] = t.y; trackBuf[b + 5] = t.z;
+        trackBuf[b + 6] = n.x; trackBuf[b + 7] = n.y; trackBuf[b + 8] = n.z;
+        trackBuf[b + 9] = bi.x; trackBuf[b + 10] = bi.y; trackBuf[b + 11] = bi.z;
+      }
+
+      // Upload rain offsets & flying traffic initial state
+      const rainOffBuf = new Float32Array(mem, exp.get_rain_offsets_ptr(), RAIN_COUNT * 3);
+      rainOffBuf.set(rainOffsets);
+
+      const trafficStateBuf = new Float32Array(mem, exp.get_traffic_state_ptr(), TRAFFIC_COUNT * 6);
+      for (let i = 0; i < TRAFFIC_COUNT; i++) {
+        const d = trafficData[i];
+        const s = i * 6;
+        trafficStateBuf[s] = d.axis;
+        trafficStateBuf[s + 1] = d.dir;
+        trafficStateBuf[s + 2] = d.altitude;
+        trafficStateBuf[s + 3] = d.lane;
+        trafficStateBuf[s + 4] = d.pos;
+        trafficStateBuf[s + 5] = d.speed;
+      }
+
+      wasmEngine = {
+        exports: exp,
+        rainVerts: new Float32Array(mem, exp.get_rain_verts_ptr(), RAIN_COUNT * 6),
+        trafficMatrices: new Float32Array(mem, exp.get_traffic_matrices_ptr(), TRAFFIC_COUNT * 16),
+        sparkPos: new Float32Array(mem, exp.get_spark_pos_ptr(), MAX_SPARKS * 3),
+        playerState: new Float32Array(mem, exp.get_player_state_ptr(), 16)
+      };
+
+      if (badge) {
+        badge.textContent = 'RUST WASM';
+        badge.style.background = 'rgba(0, 255, 160, 0.18)';
+        badge.style.borderColor = 'rgba(0, 255, 160, 0.55)';
+        badge.style.color = '#7dffd0';
+      }
+    }
+
     window.addEventListener('resize', () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      camera.aspect = w / h;
+      camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-      composer.setSize(w, h);
+      applyGfxMode();
     });
 
     resetAllRacers();
     loadSurvoltModel();
+    initRustWasm();
 
+    const elFps = document.getElementById('fps-val');
+    const elMs = document.getElementById('ms-val');
+    let fpsFrames = 0;
+    let fpsAccum = 0;
     let lastTime = performance.now();
     let elapsed = 0;
 
     function animate(now) {
       requestAnimationFrame(animate);
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      const rawMs = now - lastTime;
+      const dt = Math.min(0.05, rawMs / 1000);
       lastTime = now;
       elapsed += dt;
+
+      // Live FPS & frame-time counter (updated every 250ms)
+      fpsFrames++;
+      fpsAccum += rawMs;
+      if (fpsAccum >= 250) {
+        const fps = Math.round((fpsFrames * 1000) / fpsAccum);
+        const avgMs = (fpsAccum / fpsFrames).toFixed(1);
+        elFps.textContent = `${fps} FPS`;
+        elMs.textContent = `${avgMs} ms`;
+        elFps.className = fps >= 50 ? '' : (fps >= 30 ? 'mid' : 'low');
+        fpsFrames = 0;
+        fpsAccum = 0;
+      }
 
       flowShaderUniforms.uTime.value = elapsed;
       cinematicPass.uniforms.uTime.value = elapsed;
@@ -2708,10 +2910,9 @@
       updateSparks(dt);
 
       const speedNorm = Math.min(1, player.speedKmh / MAX_BOOST_KMH);
-      const isBoosting = player.boostTimer > 0;
+      const isBoosting = player.boostTimer > 0 && !player.isFalling;
 
       if (raceState === 'MENU' || raceState === 'FINISHED') {
-        // Dramatic orbiting showcase around the Anti-Gravity Citroën DS Survolt on the start grid
         const ang = elapsed * 0.35;
         const p = player.worldPos;
         camera.position.set(p.x + Math.sin(ang) * 9.5, p.y + 3.4, p.z + Math.cos(ang) * 9.5);
@@ -2723,7 +2924,11 @@
       updateRainAndSpeedLines(dt, speedNorm, isBoosting);
       audio.update(speedNorm, isBoosting, player.isDrifting, raceState === 'RACING');
 
-      composer.render();
+      if (GFX_MODES[gfxModeIdx] === 'FAST') {
+        renderer.render(scene, camera);
+      } else {
+        composer.render();
+      }
     }
 
     requestAnimationFrame(animate);
