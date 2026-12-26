@@ -1308,11 +1308,12 @@
           const ox = cx + (Math.random() - 0.5) * 78;
           const oz = cz + (Math.random() - 0.5) * 78;
           const oy = cy + (Math.random() - 0.5) * 18;
-          if (oy > -26 && isNearTrack(ox, oz, 42 * 42)) continue;
-
           const rx = 22 + Math.random() * 38;
           const ry = 10 + Math.random() * 17;
           const rz = 22 + Math.random() * 38;
+          const clearR = Math.max(rx, rz) + 28;
+          if (oy + ry > -26 && isNearTrack(ox, oz, clearR * clearR)) continue;
+
           dummy.position.set(ox, oy, oz);
           dummy.rotation.set(0, Math.random() * Math.PI, 0);
           dummy.scale.set(rx, ry, rz);
@@ -1331,7 +1332,7 @@
     }
     buildCloudBanks();
 
-    // Distant Misty Alpine Mountain Peaks poking through the cloud sea
+    // Distant Misty Alpine Mountain Peaks poking through the cloud sea (strict track clearance!)
     function buildAlpinePeaks() {
       const PEAK_COUNT = 72;
       const peakGeo = new THREE.ConeGeometry(1, 1, 5);
@@ -1343,21 +1344,30 @@
       const col = new THREE.Color();
       const peakPalette = [0x6e87a4, 0x7e96b2, 0x5c7592, 0x8aa2bc, 0x647d99];
 
-      for (let i = 0; i < PEAK_COUNT; i++) {
-        const ang = (i / PEAK_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.14;
-        const rad = 410 + Math.random() * 390;
+      let placed = 0;
+      let attempts = 0;
+      while (placed < PEAK_COUNT && attempts < 1200) {
+        attempts++;
+        const ang = (placed / PEAK_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        const rad = 520 + Math.random() * 340;
         const px = 40 + Math.cos(ang) * rad;
         const pz = 30 + Math.sin(ang) * rad;
         const h = 85 + Math.random() * 170;
-        const r = 60 + Math.random() * 110;
+        const r = 55 + Math.random() * 95;
+        const rz = r * (0.75 + Math.random() * 0.45);
+        const safeClear = Math.max(r, rz) + 60;
+        if (isNearTrack(px, pz, safeClear * safeClear)) continue;
+
         dummy.position.set(px, -62 + h * 0.45, pz);
         dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
-        dummy.scale.set(r, h, r * (0.75 + Math.random() * 0.5));
+        dummy.scale.set(r, h, rz);
         dummy.updateMatrix();
-        peaks.setMatrixAt(i, dummy.matrix);
-        col.setHex(peakPalette[i % peakPalette.length]);
-        peaks.setColorAt(i, col);
+        peaks.setMatrixAt(placed, dummy.matrix);
+        col.setHex(peakPalette[placed % peakPalette.length]);
+        peaks.setColorAt(placed, col);
+        placed++;
       }
+      peaks.count = placed;
       peaks.instanceMatrix.needsUpdate = true;
       if (peaks.instanceColor) peaks.instanceColor.needsUpdate = true;
       scene.add(peaks);
