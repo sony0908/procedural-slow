@@ -1615,8 +1615,8 @@
     const podHousingGeo = new THREE.CylinderGeometry(0.42, 0.34, 0.26, 16);
     const podRingGeo = new THREE.TorusGeometry(0.32, 0.065, 8, 20);
     podRingGeo.rotateX(Math.PI / 2);
-    const podJetGeo = new THREE.ConeGeometry(0.28, 0.95, 12, 1, true);
-    podJetGeo.translate(0, -0.48, 0);
+    const podJetGeo = new THREE.ConeGeometry(0.26, 0.42, 12, 1, true);
+    podJetGeo.translate(0, -0.21, 0);
     const flameGeo = new THREE.ConeGeometry(0.24, 1.9, 10, 1, true);
     flameGeo.rotateX(Math.PI / 2);
     flameGeo.translate(0, 0, 0.95);
@@ -2003,7 +2003,7 @@
     const MAX_BASE_KMH = 685;
     const MAX_BOOST_KMH = 850;
     const KMH_TO_UNITS = 0.105; // Slower, readable arcade pace (~72 u/s base, ~89 u/s boost)
-    const HOVER_BASE = 1.25;
+    const HOVER_BASE = 0.72;
     const TOTAL_LAPS = 3;
 
     const RACER_CONFIGS = [
@@ -2597,8 +2597,10 @@
         r.worldNorm.copy(_sNorm);
         r.worldBin.copy(_sBin);
 
-        const bob = Math.sin(elapsed * 4.8 + r.hoverBobPhase) * 0.13;
-        const hoverH = HOVER_BASE + bob;
+        const speedNorm = Math.min(1, r.speedKmh / MAX_BOOST_KMH);
+        const bob = Math.sin(elapsed * 2.4 + r.hoverBobPhase) * 0.022 * (1 - speedNorm * 0.65);
+        const downforce = -speedNorm * 0.06;
+        const hoverH = HOVER_BASE + downforce + bob;
 
         r.worldPos.copy(_sPos)
           .addScaledVector(_sBin, r.lateral)
@@ -2619,9 +2621,8 @@
         r.shadow.quaternion.copy(r.root.quaternion);
 
         // Animate hover repulsor jets & rear plasma afterburners
-        const speedNorm = Math.min(1, r.speedKmh / MAX_BOOST_KMH);
         const isBoosting = r.boostTimer > 0;
-        const flameLen = 0.35 + speedNorm * 1.45 + (isBoosting ? 1.55 : 0) + Math.sin(elapsed * 42 + r.index) * 0.18;
+        const flameLen = 0.35 + speedNorm * 1.45 + (isBoosting ? 1.55 : 0) + Math.sin(elapsed * 42 + r.index) * 0.14;
         const flameColor = isBoosting ? 0xf5b342 : r.accentHex;
         if (r.flameMat) r.flameMat.color.setHex(flameColor);
         if (r.flames) {
@@ -2630,7 +2631,7 @@
           }
         }
         if (r.repulsorJets) {
-          const jetScale = 0.75 + 0.25 * Math.sin(elapsed * 20 + r.index) + (isBoosting ? 0.35 : 0);
+          const jetScale = 0.88 + 0.08 * Math.sin(elapsed * 14 + r.index) + (isBoosting ? 0.16 : 0);
           for (const j of r.repulsorJets) {
             j.scale.set(1, jetScale, 1);
           }
