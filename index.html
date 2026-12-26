@@ -50,13 +50,18 @@
       background: rgba(255, 106, 36, 0.22); border: 1px solid rgba(255, 130, 60, 0.6);
       color: #ffb88c; font-size: 10px;
     }
-    #btn-gfx {
+    #btn-gfx, #btn-audio {
       cursor: pointer; background: rgba(255, 255, 255, 0.14);
       border: 1px solid rgba(255, 255, 255, 0.38); color: #ffffff;
       font-size: 10px; font-weight: 800; letter-spacing: 1px;
       padding: 2px 7px; font-family: inherit;
     }
-    #btn-gfx:hover { background: rgba(255, 106, 36, 0.35); }
+    #btn-gfx:hover, #btn-audio:hover { background: rgba(255, 106, 36, 0.35); }
+    #btn-audio.muted {
+      background: rgba(255, 65, 85, 0.25);
+      border-color: rgba(255, 95, 110, 0.65);
+      color: #ffb8be;
+    }
     .hud-label {
       font-size: 10px; letter-spacing: 2.5px; text-transform: uppercase;
       color: rgba(205, 224, 244, 0.8); margin-bottom: 2px;
@@ -346,6 +351,7 @@
     <span id="ms-val">-- ms</span>
     <span id="engine-badge">JS</span>
     <button id="btn-gfx" title="Toggle Graphics Mode (Q)">GFX: FAST</button>
+    <button id="btn-audio" title="Toggle Audio (M)">🔊 ON</button>
   </div>
 
   <div id="countdown">3</div>
@@ -2018,121 +2024,114 @@
     }
 
     // =========================================================================
-    // 10. SLEEK ELECTRIC ENERGY RAY SPARKS & JET TRAILS (RUST WASM ACCELERATED)
+    // 10. SIDE-CONTACT ELECTRIC GUARDRAIL ARCS & JET TRAILS
     // =========================================================================
-    const MAX_SPARKS = 180;
-    const sparkPositions = new Float32Array(MAX_SPARKS * 3);
-    const sparkPrevPos = new Float32Array(MAX_SPARKS * 3);
-    const sparkLineVerts = new Float32Array(MAX_SPARKS * 6);
-    const sparkLineColors = new Float32Array(MAX_SPARKS * 6);
-    const sparkVel = new Array(MAX_SPARKS).fill(0).map(() => new THREE.Vector3());
-    const sparkLife = new Float32Array(MAX_SPARKS);
+    const MAX_SPARKS = 180; // Kept for WASM buffer compatibility
+    const MAX_ARCS = 16;
+    const ARC_SEGS = 5; // 5 jagged segments per crackling lightning arc
+    const arcVerts = new Float32Array(MAX_ARCS * ARC_SEGS * 2 * 3);
+    const arcColors = new Float32Array(MAX_ARCS * ARC_SEGS * 2 * 3);
+    const arcs = Array.from({ length: MAX_ARCS }, () => ({
+      life: 0, maxLife: 0.1,
+      origin: new THREE.Vector3(),
+      tan: new THREE.Vector3(),
+      norm: new THREE.Vector3(),
+      bin: new THREE.Vector3(),
+      side: 1,
+      len: 2.0,
+      spread: 0.35
+    }));
 
-    for (let i = 0; i < MAX_SPARKS; i++) {
-      sparkPrevPos[i * 3 + 1] = -9999;
-      sparkLineVerts[i * 6 + 1] = -9999;
-      sparkLineVerts[i * 6 + 4] = -9999;
-      // Subtle electric cyan-white head fading to warm plasma amber/blue tail
-      const isWarm = i % 3 === 0;
-      const b = i * 6;
-      sparkLineColors[b]     = 0.95; sparkLineColors[b + 1] = 0.98; sparkLineColors[b + 2] = 1.0;
-      sparkLineColors[b + 3] = isWarm ? 1.0 : 0.30;
-      sparkLineColors[b + 4] = isWarm ? 0.52 : 0.72;
-      sparkLineColors[b + 5] = isWarm ? 0.14 : 1.0;
+    for (let a = 0; a < MAX_ARCS; a++) {
+      for (let s = 0; s < ARC_SEGS; s++) {
+        const t0 = s / ARC_SEGS;
+        const t1 = (s + 1) / ARC_SEGS;
+        const b = (a * ARC_SEGS + s) * 6;
+        arcVerts[b + 1] = -9999;
+        arcVerts[b + 4] = -9999;
+        // Incandescent white-cyan contact point fading to crisp electric sky-blue along the rail
+        arcColors[b]     = 1.0 - t0 * 0.72;
+        arcColors[b + 1] = 1.0 - t0 * 0.22;
+        arcColors[b + 2] = 1.0;
+        arcColors[b + 3] = 1.0 - t1 * 0.72;
+        arcColors[b + 4] = 1.0 - t1 * 0.22;
+        arcColors[b + 5] = 1.0;
+      }
     }
 
     const sparkGeo = new THREE.BufferGeometry();
-    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkLineVerts, 3));
-    sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkLineColors, 3));
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(arcVerts, 3));
+    sparkGeo.setAttribute('color', new THREE.BufferAttribute(arcColors, 3));
     const sparkMat = new THREE.LineBasicMaterial({
-      vertexColors: true, transparent: true, opacity: 0.72,
+      vertexColors: true, transparent: true, opacity: 0.88,
       blending: THREE.AdditiveBlending, depthWrite: false
     });
     const sparkLines = new THREE.LineSegments(sparkGeo, sparkMat);
     sparkLines.frustumCulled = false;
     scene.add(sparkLines);
-    let sparkCursor = 0;
+    let arcCursor = 0;
 
-    function spawnSparks(origin, tangent, normal, binormal, count = 4) {
-      if (wasmEngine) {
-        wasmEngine.exports.spawn_sparks(
-          origin.x, origin.y, origin.z,
-          tangent.x, tangent.y, tangent.z,
-          normal.x, normal.y, normal.z,
-          binormal.x, binormal.y, binormal.z,
-          count
-        );
-        return;
-      }
+    // Emit jagged electric arcs strictly on the side of the car touching the guardrail
+    function spawnRailArcs(carPos, tangent, normal, binormal, sideSign, count = 3) {
+      const sgn = sideSign >= 0 ? 1 : -1;
       for (let i = 0; i < count; i++) {
-        const idx = sparkCursor;
-        sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
-        sparkPositions[idx * 3] = origin.x + (Math.random() - 0.5) * 0.5;
-        sparkPositions[idx * 3 + 1] = origin.y + (Math.random() - 0.5) * 0.35;
-        sparkPositions[idx * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.5;
-        sparkPrevPos[idx * 3] = sparkPositions[idx * 3];
-        sparkPrevPos[idx * 3 + 1] = sparkPositions[idx * 3 + 1];
-        sparkPrevPos[idx * 3 + 2] = sparkPositions[idx * 3 + 2];
-        sparkVel[idx]
-          .copy(tangent).multiplyScalar(-18 - Math.random() * 25)
-          .addScaledVector(normal, 4 + Math.random() * 10)
-          .addScaledVector(binormal, (Math.random() - 0.5) * 18);
-        sparkLife[idx] = 0.24 + Math.random() * 0.22;
+        const arc = arcs[arcCursor];
+        arcCursor = (arcCursor + 1) % MAX_ARCS;
+        arc.maxLife = 0.08 + Math.random() * 0.07;
+        arc.life = arc.maxLife;
+        arc.side = sgn;
+        arc.len = 1.4 + Math.random() * 1.9;
+        arc.spread = 0.18 + Math.random() * 0.22;
+        // Anchor directly on the touching side fender of the car!
+        arc.origin.copy(carPos)
+          .addScaledVector(binormal, sgn * 1.08)
+          .addScaledVector(tangent, (Math.random() - 0.35) * 2.1)
+          .addScaledVector(normal, -0.05 + Math.random() * 0.28);
+        arc.tan.copy(tangent);
+        arc.norm.copy(normal);
+        arc.bin.copy(binormal);
       }
     }
 
+    const _arcPts = Array.from({ length: ARC_SEGS + 1 }, () => new THREE.Vector3());
     function updateSparks(dt) {
       const verts = sparkGeo.attributes.position.array;
-      let srcPos = sparkPositions;
+      for (let a = 0; a < MAX_ARCS; a++) {
+        const arc = arcs[a];
+        if (arc.life > 0) {
+          arc.life -= dt;
+          // Slide arc slightly backward along the rail as the car speeds past
+          arc.origin.addScaledVector(arc.tan, -16 * dt);
+          const fade = Math.max(0, arc.life / arc.maxLife);
+          const jitter = arc.spread * (0.6 + fade * 0.7);
 
-      if (wasmEngine) {
-        wasmEngine.exports.step_sparks(dt);
-        srcPos = wasmEngine.sparkPos;
-      } else {
-        for (let i = 0; i < MAX_SPARKS; i++) {
-          if (sparkLife[i] > 0) {
-            sparkLife[i] -= dt;
-            sparkPositions[i * 3] += sparkVel[i].x * dt;
-            sparkPositions[i * 3 + 1] += sparkVel[i].y * dt;
-            sparkPositions[i * 3 + 2] += sparkVel[i].z * dt;
-          } else {
-            sparkPositions[i * 3 + 1] = -9999;
+          for (let k = 0; k <= ARC_SEGS; k++) {
+            const frac = k / ARC_SEGS;
+            const p = _arcPts[k];
+            // Start at car side, arc tightly toward guardrail (+side * 0.55) and trail backward along rail
+            const railPull = Math.sin(frac * Math.PI * 0.85) * 0.58;
+            const jN = (k === 0) ? 0 : (Math.random() - 0.5) * jitter * 1.3;
+            const jB = (k === 0) ? 0 : (Math.random() - 0.5) * jitter * 0.85;
+            p.copy(arc.origin)
+              .addScaledVector(arc.tan, -frac * arc.len)
+              .addScaledVector(arc.bin, arc.side * railPull + jB)
+              .addScaledVector(arc.norm, frac * 0.22 + jN);
+          }
+
+          for (let s = 0; s < ARC_SEGS; s++) {
+            const b = (a * ARC_SEGS + s) * 6;
+            const p0 = _arcPts[s];
+            const p1 = _arcPts[s + 1];
+            verts[b]     = p0.x; verts[b + 1] = p0.y; verts[b + 2] = p0.z;
+            verts[b + 3] = p1.x; verts[b + 4] = p1.y; verts[b + 5] = p1.z;
+          }
+        } else {
+          for (let s = 0; s < ARC_SEGS; s++) {
+            const b = (a * ARC_SEGS + s) * 6;
+            verts[b + 1] = -9999;
+            verts[b + 4] = -9999;
           }
         }
-      }
-
-      // Build sleek velocity-aligned energy rays (zero pixelated squares!)
-      const streakMult = 2.6;
-      for (let i = 0; i < MAX_SPARKS; i++) {
-        const p = i * 3;
-        const v = i * 6;
-        const x = srcPos[p], y = srcPos[p + 1], z = srcPos[p + 2];
-        const px = sparkPrevPos[p], py = sparkPrevPos[p + 1], pz = sparkPrevPos[p + 2];
-
-        if (y < -5000) {
-          verts[v + 1] = -9999;
-          verts[v + 4] = -9999;
-          sparkPrevPos[p + 1] = -9999;
-          continue;
-        }
-
-        const dx = x - px, dy = y - py, dz = z - pz;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (py < -5000 || d2 > 64 || d2 < 0.0001) {
-          // Just spawned: hide until next frame gives real flight vector
-          verts[v + 1] = -9999;
-          verts[v + 4] = -9999;
-        } else {
-          verts[v]     = x;
-          verts[v + 1] = y;
-          verts[v + 2] = z;
-          verts[v + 3] = x - dx * streakMult;
-          verts[v + 4] = y - dy * streakMult;
-          verts[v + 5] = z - dz * streakMult;
-        }
-        sparkPrevPos[p] = x;
-        sparkPrevPos[p + 1] = y;
-        sparkPrevPos[p + 2] = z;
       }
       sparkGeo.attributes.position.needsUpdate = true;
     }
@@ -2278,6 +2277,23 @@
       constructor() {
         this.ctx = null;
         this.started = false;
+        this.muted = false;
+        try { this.muted = localStorage.getItem('sol-apex-muted') === '1'; } catch (_) {}
+      }
+      setMuted(m) {
+        this.muted = !!m;
+        try { localStorage.setItem('sol-apex-muted', this.muted ? '1' : '0'); } catch (_) {}
+        if (this.master && this.ctx) {
+          this.master.gain.setTargetAtTime(this.muted ? 0.0 : 0.24, this.ctx.currentTime, 0.03);
+        }
+        const btn = document.getElementById('btn-audio');
+        if (btn) {
+          btn.textContent = this.muted ? '🔇 OFF' : '🔊 ON';
+          btn.classList.toggle('muted', this.muted);
+        }
+      }
+      toggleMute() {
+        this.setMuted(!this.muted);
       }
       init() {
         if (this.started) {
@@ -2288,7 +2304,7 @@
         if (!AudioCtx) return;
         this.ctx = new AudioCtx();
         this.master = this.ctx.createGain();
-        this.master.gain.value = 0.24;
+        this.master.gain.value = this.muted ? 0.0 : 0.24;
         this.master.connect(this.ctx.destination);
 
         // Dual turbine engine oscillators
@@ -2331,7 +2347,7 @@
         this.started = true;
       }
       update(speedNorm, isBoosting, isDrifting, active) {
-        if (!this.started || !this.ctx) return;
+        if (!this.started || !this.ctx || this.muted) return;
         const now = this.ctx.currentTime;
         const targetEngGain = active ? (0.14 + speedNorm * 0.22 + (isBoosting ? 0.1 : 0)) : 0.03;
         const f1 = 58 + speedNorm * 245 + (isBoosting ? 95 : 0);
@@ -2346,7 +2362,7 @@
         this.windGain.gain.setTargetAtTime(active ? (speedNorm * speedNorm * 0.28 + (isDrifting ? 0.1 : 0)) : 0.0, now, 0.06);
       }
       playBeep(freq, dur = 0.14, type = 'sine', vol = 0.35) {
-        if (!this.started || !this.ctx) return;
+        if (!this.started || !this.ctx || this.muted) return;
         const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
@@ -2360,7 +2376,7 @@
         osc.stop(now + dur);
       }
       playBoost() {
-        if (!this.started || !this.ctx) return;
+        if (!this.started || !this.ctx || this.muted) return;
         const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
@@ -2375,7 +2391,7 @@
         osc.stop(now + 0.36);
       }
       playWallHit() {
-        if (!this.started || !this.ctx) return;
+        if (!this.started || !this.ctx || this.muted) return;
         const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
@@ -2390,7 +2406,7 @@
         osc.stop(now + 0.22);
       }
       playFall() {
-        if (!this.started || !this.ctx) return;
+        if (!this.started || !this.ctx || this.muted) return;
         const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
@@ -2406,6 +2422,14 @@
       }
     }
     const audio = new SynthAudio();
+    const elBtnAudio = document.getElementById('btn-audio');
+    if (elBtnAudio) {
+      audio.setMuted(audio.muted);
+      elBtnAudio.addEventListener('click', () => audio.toggleMute());
+    }
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyM') audio.toggleMute();
+    });
 
     // =========================================================================
     // 13. INPUT & TOUCH CONTROLS
@@ -2994,7 +3018,7 @@
             showToast('MINI DRIFT TURBO!', '#00f6ff');
           }
           if (ev & 1) {
-            spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 16);
+            spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, Math.sign(player.lateral || 1), 6);
             audio.playWallHit();
             gameFeel.hitstop(55, 0.08);
             gameFeel.addTrauma(0.45);
@@ -3005,7 +3029,7 @@
             }
           } else if (ev & 2) {
             gameFeel.addTrauma(0.12);
-            spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
+            spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, Math.sign(player.lateral || 1), 2);
           }
           if (ev & 4) {
             const worldSpeed = player.speedKmh * KMH_TO_UNITS;
@@ -3120,7 +3144,7 @@
               player.boostTimer *= 0.25;
               player.latVel = -wallSign * Math.max(6.5, impactVel * 0.55);
               player.wallHitShake = Math.min(0.42, 0.16 + impactVel * 0.014);
-              spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 14);
+              spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, wallSign || 1, 6);
               audio.playWallHit();
               if (player.wallToastCooldown <= 0) {
                 showToast('WALL IMPACT -SPEED', '#ff3b5c');
@@ -3130,7 +3154,7 @@
               player.latVel = -wallSign * 1.4;
               player.speedKmh = Math.max(100, player.speedKmh - 290 * dt);
               player.wallHitShake = Math.max(player.wallHitShake, 0.08);
-              spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 4);
+              spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, wallSign || 1, 2);
             }
           }
         } else if (Math.abs(player.lateral) > HALF_WIDTH + 1.85) {
@@ -3322,11 +3346,9 @@
           if (hasBarrier(a.t)) a.lateral = THREE.MathUtils.clamp(a.lateral, -margin, margin);
           if (hasBarrier(b.t)) b.lateral = THREE.MathUtils.clamp(b.lateral, -margin, margin);
 
-          // Tactile impact feedback (sparks, metallic thud, camera jolt & squash)
+          // Tactile impact feedback (metallic thud, camera jolt & squash)
           if (involvesPlayer && (!player.carHitCooldown || player.carHitCooldown <= 0)) {
             player.carHitCooldown = 0.22;
-            const midPos = a.worldPos.clone().add(b.worldPos).multiplyScalar(0.5);
-            spawnSparks(midPos, player.worldTan, player.worldNorm, player.worldBin, 14);
             audio.playWallHit();
             gameFeel.addTrauma(0.28);
             gameFeel.triggerSquash(0.93, 1.09, 0.15);
@@ -3337,11 +3359,8 @@
       // Apply exact spline-locked transforms
       updateRacerTransforms(dt, elapsed);
 
-      // Drift sparks & dual neon ribbon trails
+      // Dual jet exhaust ribbon trails
       const isBoostingNow = player.boostTimer > 0 && !player.isFalling;
-      if (player.isDrifting && !player.isFalling) {
-        spawnSparks(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, 3);
-      }
       if (!player.isFalling) {
         const trailColor = isBoostingNow ? 0xffc145 : (player.isDrifting ? 0xff7b24 : 0xff5a12);
         const trailWidth = isBoostingNow ? 0.34 : (player.isDrifting ? 0.24 : 0.16);
