@@ -50,13 +50,13 @@
       background: rgba(255, 106, 36, 0.22); border: 1px solid rgba(255, 130, 60, 0.6);
       color: #ffb88c; font-size: 10px;
     }
-    #btn-gfx, #btn-audio {
+    #btn-gfx, #btn-audio, #btn-cam {
       cursor: pointer; background: rgba(255, 255, 255, 0.14);
       border: 1px solid rgba(255, 255, 255, 0.38); color: #ffffff;
       font-size: 10px; font-weight: 800; letter-spacing: 1px;
       padding: 2px 7px; font-family: inherit;
     }
-    #btn-gfx:hover, #btn-audio:hover { background: rgba(255, 106, 36, 0.35); }
+    #btn-gfx:hover, #btn-audio:hover, #btn-cam:hover { background: rgba(255, 106, 36, 0.35); }
     #btn-audio.muted {
       background: rgba(255, 65, 85, 0.25);
       border-color: rgba(255, 95, 110, 0.65);
@@ -333,7 +333,7 @@
       <div class="speed-cluster">
         <div class="speed-box">
           <div id="speed-val">0</div>
-          <div class="speed-unit">KM/H</div>
+          <div class="speed-unit">KM/H <span id="gear-badge" style="color:#ff9447;margin-left:5px;font-weight:900;">G1</span></div>
         </div>
         <div class="boost-wrap">
           <div class="boost-header">
@@ -351,6 +351,7 @@
     <span id="ms-val">-- ms</span>
     <span id="engine-badge">JS</span>
     <button id="btn-gfx" title="Toggle Graphics Mode (Q)">GFX: FAST</button>
+    <button id="btn-cam" title="Toggle Camera View (V)">CAM: 3RD</button>
     <button id="btn-audio" title="Toggle Audio (M)">🔊 ON</button>
   </div>
 
@@ -1745,9 +1746,9 @@
     podRingGeo.rotateX(Math.PI / 2);
     const podJetGeo = new THREE.ConeGeometry(0.26, 0.42, 12, 1, true);
     podJetGeo.translate(0, -0.21, 0);
-    const flameGeo = new THREE.ConeGeometry(0.24, 1.9, 10, 1, true);
+    const flameGeo = new THREE.ConeGeometry(0.46, 3.6, 12, 1, true);
     flameGeo.rotateX(Math.PI / 2);
-    flameGeo.translate(0, 0, 0.95);
+    flameGeo.translate(0, 0, 1.8);
     const headlightConeGeo = new THREE.ConeGeometry(1.5, 11.5, 10, 1, true);
     headlightConeGeo.rotateX(-Math.PI / 2);
     headlightConeGeo.translate(0, 0, -5.75);
@@ -1780,11 +1781,11 @@
         blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
       });
       const flameMat = new THREE.MeshBasicMaterial({
-        color: isPlayer ? 0xff5a12 : accentHex, transparent: true, opacity: 0.88,
+        color: isPlayer ? 0xff5a12 : accentHex, transparent: true, opacity: 0.94,
         blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
       });
       const flameCoreMat = new THREE.MeshBasicMaterial({
-        color: 0xffdf9e, transparent: true, opacity: 0.92,
+        color: 0xffe8b0, transparent: true, opacity: 0.96,
         blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
       });
 
@@ -1802,24 +1803,27 @@
         repulsorJets.push(jet);
       }
 
-      // Twin Rear WipEout Fiery Jet Afterburners (hot orange outer plume + bright incandescent core)
+      // Heroic Rear WipEout Fiery Jet Afterburners (twin nozzles + central main turbo plume on player!)
       const flames = [];
-      for (const sx of [-0.46, 0.46]) {
+      const nozzleOffsets = isPlayer ? [-0.48, 0.0, 0.48] : [-0.46, 0.46];
+      for (const sx of nozzleOffsets) {
+        const isCenter = isPlayer && sx === 0.0;
         const nozzle = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.18, 0.22, 0.35, 12).rotateX(Math.PI / 2),
+          new THREE.CylinderGeometry(isCenter ? 0.26 : 0.20, isCenter ? 0.30 : 0.24, 0.38, 12).rotateX(Math.PI / 2),
           darkHousingMat
         );
-        nozzle.position.set(sx, 0.12, 2.08);
+        nozzle.position.set(sx, isCenter ? 0.16 : 0.12, 2.08);
         const coreRing = new THREE.Mesh(
-          new THREE.TorusGeometry(0.16, 0.036, 8, 16),
-          new THREE.MeshBasicMaterial({ color: isPlayer ? 0xff8c2e : accentHex })
+          new THREE.TorusGeometry(isCenter ? 0.23 : 0.18, 0.045, 8, 16),
+          new THREE.MeshBasicMaterial({ color: isPlayer ? 0xff9436 : accentHex })
         );
-        coreRing.position.set(sx, 0.12, 2.25);
+        coreRing.position.set(sx, isCenter ? 0.16 : 0.12, 2.26);
 
         const flame = new THREE.Mesh(flameGeo, flameMat);
-        flame.position.set(sx, 0.12, 2.22);
+        flame.position.set(sx, isCenter ? 0.16 : 0.12, 2.24);
+        if (isCenter) flame.userData.isMainBooster = true;
         const innerCore = new THREE.Mesh(flameGeo, flameCoreMat);
-        innerCore.scale.set(0.55, 0.55, 0.62);
+        innerCore.scale.set(0.62, 0.62, 0.72);
         flame.add(innerCore);
 
         visualRoot.add(nozzle, coreRing, flame);
@@ -2686,10 +2690,46 @@
     let camLatSmooth = 0;
     let camYawSmooth = 0;
 
+    // Exact Sketchbook (swift502/Sketchbook) fixed-60Hz SpringSimulator for buttery camera yaw
+    class SketchbookSpring {
+      constructor(fps = 60, mass = 8, damping = 0.58) {
+        this.frameTime = 1 / fps;
+        this.mass = mass;
+        this.damping = damping;
+        this.position = 0;
+        this.velocity = 0;
+        this.target = 0;
+        this.offset = 0;
+      }
+      reset(v = 0) { this.position = v; this.velocity = 0; this.target = v; this.offset = 0; }
+      simulate(dt) {
+        this.offset += dt;
+        while (this.offset >= this.frameTime) {
+          this.offset -= this.frameTime;
+          const acc = (this.target - this.position) / this.mass;
+          this.velocity = (this.velocity + acc) * this.damping;
+          this.position += this.velocity;
+        }
+        return this.position;
+      }
+    }
+    const camYawSpring = new SketchbookSpring(60, 10, 0.62);
+    let camFirstPerson = false;
+    const elBtnCam = document.getElementById('btn-cam');
+    function toggleCamView() {
+      camFirstPerson = !camFirstPerson;
+      if (elBtnCam) elBtnCam.textContent = camFirstPerson ? 'CAM: 1ST' : 'CAM: 3RD';
+    }
+    if (elBtnCam) elBtnCam.addEventListener('click', toggleCamView);
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyV') toggleCamView();
+    });
+
     function snapCameraToPlayer() {
       sampleTrack(player.t, _sPos, _sTan, _sNorm, _sBin);
       camLatSmooth = player.lateral;
       camYawSmooth = 0;
+      camYawSpring.reset(0);
       const carPos = _sPos.clone().addScaledVector(_sBin, player.lateral).addScaledVector(_sNorm, HOVER_BASE);
       camPosSmooth.copy(carPos).addScaledVector(_sTan, -6.5).addScaledVector(_sNorm, 2.45);
       _camLookAt.copy(carPos).addScaledVector(_sTan, 15.0).addScaledVector(_sNorm, 1.0);
@@ -2711,23 +2751,20 @@
       const speedNorm = Math.min(1, player.speedKmh / MAX_BOOST_KMH);
       const isBoosting = player.boostTimer > 0;
 
-      // Dynamic supercar FOV (62° -> 72°): keeps the Citroën DS Survolt large & heroic!
-      const targetFov = 62 + speedNorm * 9.0 + (isBoosting ? 2.8 : 0) + gameFeel.fovPunch * 0.45;
+      // Dynamic supercar FOV (62° -> 72° in 3RD, 70° -> 80° in 1ST)
+      const baseFov = camFirstPerson ? 70 : 62;
+      const targetFov = baseFov + speedNorm * 9.0 + (isBoosting ? 2.8 : 0) + gameFeel.fovPunch * 0.45;
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6.0 * dt));
       camera.updateProjectionMatrix();
 
-      // Exact Camión-de-Nieve chase camera mapped onto the 3D track tangent plane (T, B, N):
-      // Camera orbits behind the car's OWN heading and looks where the car's OWN nose points!
+      // Sketchbook CameraOperator with SpringSimulator yaw mapped onto the 3D track tangent plane
       const carHeading = player.latVel || 0;
       if (player.dRoadAccum) {
-        camYawSmooth -= player.dRoadAccum;
+        camYawSpring.position -= player.dRoadAccum;
         player.dRoadAccum = 0;
       }
-      camYawSmooth += (carHeading - camYawSmooth) * Math.min(1, dt * 3.6);
-      camYawSmooth = THREE.MathUtils.clamp(camYawSmooth, -1.25, 1.25);
-
-      const followDist = 6.8 - (isBoosting ? 0.3 : 0);
-      const followHeight = 2.65;
+      camYawSpring.target = carHeading;
+      camYawSmooth = THREE.MathUtils.clamp(camYawSpring.simulate(dt), -1.25, 1.25);
 
       const T = player.worldTan;
       const N = player.worldNorm;
@@ -2735,13 +2772,35 @@
       const cCam = Math.cos(camYawSmooth), sCam = Math.sin(camYawSmooth);
       const cCar = Math.cos(carHeading),   sCar = Math.sin(carHeading);
 
-      // Position behind the car along camYawSmooth (exact Camión-de-Nieve V = carPos - camFwd * dist + up * hgt)
+      if (camFirstPerson) {
+        // Sketchbook First-Person / Hood-Cockpit View (toggle with V)
+        _camTargetPos.copy(player.worldPos)
+          .addScaledVector(T, cCar * 0.55)
+          .addScaledVector(B, sCar * 0.55)
+          .addScaledVector(N, 1.18);
+        camPosSmooth.lerp(_camTargetPos, 1 - Math.exp(-24 * dt));
+        _camLookAt.copy(player.worldPos)
+          .addScaledVector(T, cCar * 22.0)
+          .addScaledVector(B, sCar * 22.0)
+          .addScaledVector(N, 1.05);
+        _camLookMat.lookAt(camPosSmooth, _camLookAt, N);
+        _camTargetQuat.setFromRotationMatrix(_camLookMat);
+        camQuatSmooth.slerp(_camTargetQuat, 1 - Math.exp(-18 * dt));
+        camera.position.copy(camPosSmooth);
+        camera.quaternion.copy(camQuatSmooth);
+        return;
+      }
+
+      const followDist = 6.8 - (isBoosting ? 0.3 : 0);
+      const followHeight = 2.65;
+
+      // Position behind the car along SpringSimulator camYawSmooth
       _camTargetPos.copy(player.worldPos)
         .addScaledVector(T, -cCam * followDist)
         .addScaledVector(B, -sCam * followDist)
         .addScaledVector(N, followHeight);
 
-      const posLerp = 1 - Math.exp(-7.5 * dt);
+      const posLerp = 1 - Math.exp(-8.5 * dt);
       camPosSmooth.lerp(_camTargetPos, posLerp);
 
       // Multi-point anti-clipping guarantee across the entire camera-to-car span (zero underside glitches on climbs/loops!)
@@ -2755,7 +2814,7 @@
         }
       }
 
-      // Look directly ahead of the car's OWN nose (exact Camión-de-Nieve lookAt(car + fx*dist, y+1))
+      // Look directly ahead of the car's OWN nose
       _camLookAt.copy(player.worldPos)
         .addScaledVector(T, cCar * 5.0)
         .addScaledVector(B, sCar * 5.0)
@@ -2834,14 +2893,16 @@
           .addScaledVector(_sNorm, 0.09);
         r.shadow.quaternion.copy(r.root.quaternion);
 
-        // Animate hover repulsor jets & rear plasma afterburners
+        // Animate hover repulsor jets & heroic WipEout rear plasma boosters
         const isBoosting = r.boostTimer > 0;
-        const flameLen = 0.35 + speedNorm * 1.45 + (isBoosting ? 1.55 : 0) + Math.sin(elapsed * 42 + r.index) * 0.14;
-        const flameColor = isBoosting ? 0xf5b342 : r.accentHex;
+        const flameLen = (r.isPlayer ? 0.85 : 0.45) + speedNorm * 1.45 + (isBoosting ? 1.95 : 0) + Math.sin(elapsed * 42 + r.index) * 0.16;
+        const flameColor = isBoosting ? 0xffc145 : r.accentHex;
         if (r.flameMat) r.flameMat.color.setHex(flameColor);
         if (r.flames) {
+          const baseW = r.isPlayer ? (isBoosting ? 1.85 : 1.25) : (isBoosting ? 1.35 : 0.95);
           for (const f of r.flames) {
-            f.scale.set(isBoosting ? 1.35 : 0.95, isBoosting ? 1.35 : 0.95, flameLen);
+            const boostMult = f.userData && f.userData.isMainBooster ? 1.28 : 1.0;
+            f.scale.set(baseW * boostMult, baseW * boostMult, flameLen * boostMult);
           }
         }
         if (r.repulsorJets) {
@@ -2851,10 +2912,9 @@
           }
         }
 
-        // Clamp lateral inside glowing rails ONLY for AI or barriered player zones
-        if ((!r.isPlayer || hasBarrier(r.t)) && Math.abs(r.lateral) > margin) {
+        // Clamp lateral inside rails for AI only (player barrier slide is handled smoothly with zero bounce in WASM!)
+        if (!r.isPlayer && Math.abs(r.lateral) > margin) {
           r.lateral = Math.sign(r.lateral) * margin;
-          r.latVel *= -0.35;
         }
       }
     }
@@ -3029,17 +3089,11 @@
             showToast('MINI DRIFT TURBO!', '#00f6ff');
           }
           if (ev & 1) {
-            spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, Math.sign(player.lateral || 1), 6);
+            spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, Math.sign(player.lateral || 1), 5);
             audio.playWallHit();
-            gameFeel.hitstop(55, 0.08);
-            gameFeel.addTrauma(0.45);
-            gameFeel.triggerSquash(0.92, 0.84, 0.18);
-            if (player.wallToastCooldown <= 0) {
-              showToast('WALL IMPACT -SPEED', '#ff3b5c');
-              player.wallToastCooldown = 0.9;
-            }
+            gameFeel.addTrauma(0.14);
           } else if (ev & 2) {
-            gameFeel.addTrauma(0.12);
+            gameFeel.addTrauma(0.05);
             spawnRailArcs(player.worldPos, player.worldTan, player.worldNorm, player.worldBin, Math.sign(player.lateral || 1), 2);
           }
           if (ev & 4) {
@@ -3370,14 +3424,14 @@
       // Apply exact spline-locked transforms
       updateRacerTransforms(dt, elapsed);
 
-      // Dual jet exhaust ribbon trails
+      // Dual fiery WipEout jet booster ribbon trails
       const isBoostingNow = player.boostTimer > 0 && !player.isFalling;
       if (!player.isFalling) {
-        const trailColor = isBoostingNow ? 0xffc145 : (player.isDrifting ? 0xff7b24 : 0xff5a12);
-        const trailWidth = isBoostingNow ? 0.34 : (player.isDrifting ? 0.24 : 0.16);
-        const trailOpacity = 0.26 + (player.speedKmh / MAX_BOOST_KMH) * 0.44;
-        const rearL = player.worldPos.clone().addScaledVector(player.worldBin, -0.46).addScaledVector(player.worldTan, -2.15);
-        const rearR = player.worldPos.clone().addScaledVector(player.worldBin,  0.46).addScaledVector(player.worldTan, -2.15);
+        const trailColor = isBoostingNow ? 0xffcb52 : (player.isDrifting ? 0xff7b24 : 0xff5a12);
+        const trailWidth = isBoostingNow ? 0.54 : (player.isDrifting ? 0.36 : 0.28);
+        const trailOpacity = 0.42 + (player.speedKmh / MAX_BOOST_KMH) * 0.44;
+        const rearL = player.worldPos.clone().addScaledVector(player.worldBin, -0.48).addScaledVector(player.worldTan, -2.25);
+        const rearR = player.worldPos.clone().addScaledVector(player.worldBin,  0.48).addScaledVector(player.worldTan, -2.25);
         updateTrail(trailLeft, rearL, player.worldNorm, trailWidth, trailColor, trailOpacity);
         updateTrail(trailRight, rearR, player.worldNorm, trailWidth, trailColor, trailOpacity);
       }
@@ -3390,6 +3444,10 @@
       elPos.textContent = String(rank);
       elSpeed.textContent = String(Math.round(player.speedKmh));
       elSpeed.classList.toggle('boost-hot', isBoostingNow);
+      const elGear = document.getElementById('gear-badge');
+      if (elGear && wasmEngine && wasmEngine.exports.get_player_gear) {
+        elGear.textContent = `G${wasmEngine.exports.get_player_gear()}`;
+      }
       elBoostFill.style.width = `${Math.round(player.boostMeter)}%`;
       elRaceTime.textContent = formatTime(raceElapsed);
     }

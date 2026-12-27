@@ -293,6 +293,44 @@ pub extern "C" fn step_sparks(dt: f32) {
 // eventFlags bitmask:
 //   1=wallHardHit, 2=wallScrape, 4=fellOff, 8=driftTurboT1, 16=manualBoost, 32=driftTurboT2, 64=driftTurboT3, 128=driftStart
 
+// Sketchbook (swift502/Sketchbook) fixed-60Hz SpringSimulator state for steering & 5-gear transmission
+static mut STEER_SPRING_POS: f32 = 0.0;
+static mut STEER_SPRING_VEL: f32 = 0.0;
+static mut STEER_SPRING_ACCUM: f32 = 0.0;
+static mut CAR_GEAR: i32 = 1;
+static mut SHIFT_TIMER: f32 = 0.0;
+
+#[no_mangle]
+pub extern "C" fn get_player_gear() -> i32 {
+    unsafe { CAR_GEAR }
+}
+
+#[no_mangle]
+pub extern "C" fn reset_sketchbook_car() {
+    unsafe {
+        STEER_SPRING_POS = 0.0;
+        STEER_SPRING_VEL = 0.0;
+        STEER_SPRING_ACCUM = 0.0;
+        CAR_GEAR = 1;
+        SHIFT_TIMER = 0.0;
+    }
+}
+
+#[inline(always)]
+fn step_sketchbook_spring(dt: f32, target: f32, mass: f32, damping: f32) -> f32 {
+    const FRAME_TIME: f32 = 1.0 / 60.0;
+    unsafe {
+        STEER_SPRING_ACCUM += dt;
+        while STEER_SPRING_ACCUM >= FRAME_TIME {
+            STEER_SPRING_ACCUM -= FRAME_TIME;
+            let acc = (target - STEER_SPRING_POS) / mass;
+            STEER_SPRING_VEL = (STEER_SPRING_VEL + acc) * damping;
+            STEER_SPRING_POS += STEER_SPRING_VEL;
+        }
+        STEER_SPRING_POS
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn step_player_physics(
     dt: f32,
@@ -312,16 +350,16 @@ pub extern "C" fn step_player_physics(
     unsafe {
         let mut t = PLAYER_STATE[0];
         let mut lateral = PLAYER_STATE[1];
-        let mut car_angle = PLAYER_STATE[2]; // Continuous heading angle (rad) — car actually steers & holds its line!
+        let mut car_h = PLAYER_STATE[2];
         let mut speed_kmh = PLAYER_STATE[3];
         let mut boost_meter = PLAYER_STATE[4];
         let mut boost_timer = PLAYER_STATE[5];
         let mut drift_charge = PLAYER_STATE[6];
         let mut drift_dir = PLAYER_STATE[7];
-        let mut steer_smooth = PLAYER_STATE[8];
         let mut v_roll = PLAYER_STATE[9];
         let mut v_pitch = PLAYER_STATE[10];
         let mut v_yaw = PLAYER_STATE[11];
+        let mut lat_slip = PLAYER_STATE[14];
         let mut events: i32 = 0;
 
         // Manual Plasma Boost (Space)
@@ -334,44 +372,80 @@ pub extern "C" fn step_player_physics(
             boost_timer = (boost_timer - dt).max(0.0);
         }
         let is_boosting = boost_timer > 0.0;
-
         let prev_speed_kmh = speed_kmh;
 
-        // Smooth arcade acceleration & braking (preserving anti-grav boost feel)
-        let target_max = if is_boosting { max_boost_kmh } else { max_base_kmh };
+        // --- 1) SKETCHBOOK CAR.TS 5-GEAR TRANSMISSION ---
+        // Progressive gear bands scaled to 0..max_base_kmh (685 km/h)
+        let gear_max: [f32; 6] = [
+            0.0,
+            max_base_kmh * 0.24,
+            max_base_kmh * 0.44,
+            max_base_kmh * 0.64,
+            max_base_kmh * 0.83,
+            max_base_kmh,
+        ];
+        if SHIFT_TIMER > 0.0 {
+            SHIFT_TIMER = (SHIFT_TIMER - dt).max(0.0);
+        }
+        let g_idx = CAR_GEAR.clamp(1, 5) as usize;
+        let g_lo = gear_max[g_idx - 1];
+        let g_hi = gear_max[g_idx];
+        let power_factor = ((g_hi - speed_kmh) / (g_hi - g_lo).max(1.0)).clamp(0.0, 1.35);
+
+        if power_factor < 0.10 && CAR_GEAR < 5 {
+            CAR_GEAR += 1;
+            SHIFT_TIMER = 0.09;
+        } else if CAR_GEAR > 1 && power_factor > 1.18 {
+            CAR_GEAR -= 1;
+            SHIFT_TIMER = 0.07;
+        }
+
         let pitch_target: f32;
         if is_boosting {
-            speed_kmh += (target_max - speed_kmh) * (1.0 - (-5.0 * dt).exp());
-            pitch_target = 0.068;
+            speed_kmh += (max_boost_kmh - speed_kmh) * (1.0 - (-5.2 * dt).exp());
+            pitch_target = 0.072;
         } else if accel > 0.5 {
-            let accel_rate = 225.0 * (1.0 - 0.28 * (speed_kmh / max_base_kmh));
-            speed_kmh = (speed_kmh + accel_rate * dt).min(target_max);
-            pitch_target = 0.032;
+            let shift_dip = if SHIFT_TIMER > 0.0 { 0.45 } else { 1.0 };
+            let gear_torque = (335.0 / (0.72 + 0.28 * (CAR_GEAR as f32))) * (0.42 + 0.58 * power_factor.min(1.0));
+            speed_kmh = (speed_kmh + gear_torque * shift_dip * dt).min(max_base_kmh);
+            pitch_target = 0.032 * shift_dip;
         } else if brake > 0.5 {
-            speed_kmh = (speed_kmh - 480.0 * dt).max(0.0);
+            speed_kmh = (speed_kmh - 490.0 * dt).max(0.0);
             pitch_target = -0.068;
         } else {
-            speed_kmh = (speed_kmh - 82.0 * dt).max(0.0);
+            speed_kmh = (speed_kmh - 80.0 * dt).max(0.0);
             pitch_target = 0.0;
         }
         if !is_boosting && speed_kmh > max_base_kmh {
             speed_kmh -= 155.0 * dt;
         }
 
-        // --- EXACT CAMIÓN-DE-NIEVE PHYSICS ON 3D TRACK SURFACE (100% REAL CURVE INERTIA!) ---
-        // PLAYER_STATE[2]=car_h (heading rel to track), [8]=car_steer, [14]=lat_slip, [15]=d_road_out
-        let mut car_h = PLAYER_STATE[2];
-        let mut lat_slip = PLAYER_STATE[14];
         let fwd_spd = speed_kmh * kmh_to_units;
-        let max_fwd_base = max_base_kmh * kmh_to_units;
 
-        // 1) Exact Camión-de-Nieve speed-sensitive steering:
-        //    maxSteer = 0.60 * (1 - min(spd / (maxSpd * 1.34), 0.55)), smooth at dt * 7
-        let spd_ratio = (fwd_spd / (max_fwd_base * 1.15)).min(0.55);
-        let max_steer = 0.60 * (1.0 - spd_ratio);
-        steer_smooth += (steer * max_steer - steer_smooth) * (dt * 7.0).min(1.0);
+        // --- 2) SKETCHBOOK CAR.TS STEERING WITH DRIFT-CORRECTION + SPRING SIMULATOR ---
+        // driftCorrection = signed angle between actual velocity vector and car nose!
+        let drift_correction = if fwd_spd > 2.5 {
+            lat_slip.atan2(fwd_spd)
+        } else {
+            0.0
+        };
+        let max_steer_val: f32 = 0.64;
+        let speed_factor = (fwd_spd * 0.036).max(1.0);
+        let steer_target = if steer > 0.05 {
+            (max_steer_val / speed_factor)
+                .max(drift_correction)
+                .clamp(-max_steer_val, max_steer_val)
+        } else if steer < -0.05 {
+            (-max_steer_val / speed_factor)
+                .min(drift_correction)
+                .clamp(-max_steer_val, max_steer_val)
+        } else {
+            0.0
+        };
+        // Exact Sketchbook SpringSimulator(fps=60, mass=10, damping=0.6)
+        let steer_smooth = step_sketchbook_spring(dt, steer_target, 10.0, 0.60);
 
-        // 2) Handbrake / Drift (Shift) — exact Camión-de-Nieve handbrake scrub + 1.45x yaw + 0.96 grip
+        // Handbrake / Drift (Shift)
         let hb = drift_held != 0 && speed_kmh > 120.0;
         if hb {
             if drift_dir.abs() < 0.5 && (steer.abs() > 0.1 || lat_slip.abs() > 2.5) {
@@ -389,7 +463,7 @@ pub extern "C" fn step_player_physics(
                 boost_meter = (boost_meter + 18.0 * dt).min(100.0);
             }
             if !is_boosting {
-                speed_kmh = (speed_kmh - 65.0 * dt).max(110.0);
+                speed_kmh = (speed_kmh - 55.0 * dt).max(115.0);
             }
         } else {
             if drift_dir.abs() > 0.5 {
@@ -422,7 +496,7 @@ pub extern "C" fn step_player_physics(
             0.0
         };
 
-        // 3) Current true 2D velocity vector (vt, vb) in the track's local (Tangent, Binormal) plane
+        // --- 3) REAL 2D MOMENTUM IN TRACK TANGENT PLANE (100% REAL CURVE INERTIA) ---
         let fx0 = car_h.cos();
         let fb0 = car_h.sin();
         let sx0 = -fb0;
@@ -430,7 +504,6 @@ pub extern "C" fn step_player_physics(
         let mut vt = fx0 * fwd_spd + sx0 * lat_slip;
         let mut vb = fb0 * fwd_spd + sb0 * lat_slip;
 
-        // 4) FULL 100% REAL ROAD CURVATURE: if you don't steer, you go straight in world space & hit the outer rail!
         let cur = sample_frame_internal(t);
         let ahead = sample_frame_internal(t + 10.0 / track_length);
         let turn_rate = (ahead[3] * cur[9] + ahead[4] * cur[10] + ahead[5] * cur[11]) / 10.0;
@@ -443,16 +516,16 @@ pub extern "C" fn step_player_physics(
         vb = vb_r;
         car_h -= d_road;
 
-        // 5) Exact Camión-de-Nieve bicycle yaw: yaw = fwd * tan(steer) / WB, * 1.45 on handbrake!
-        const WB: f32 = 7.8;
+        // Bicycle yaw driven by Sketchbook's SpringSimulator steering
+        const WB: f32 = 8.2;
         let mut yaw = (fwd_spd * steer_smooth.tan()) / WB;
         if hb && fwd_spd > 8.0 {
-            yaw *= 1.45;
+            yaw *= 1.42;
         }
         car_h += yaw * dt;
-        car_h = car_h.clamp(-1.05, 1.05);
+        car_h = car_h.clamp(-1.0, 1.0);
 
-        // 6) Decompose momentum onto NEW car heading & apply exact Camión-de-Nieve lateral grip (0.90 / 0.96)!
+        // Project momentum onto new heading + tire/repulsor lateral grip
         let fx1 = car_h.cos();
         let fb1 = car_h.sin();
         let sx1 = -fb1;
@@ -460,10 +533,9 @@ pub extern "C" fn step_player_physics(
         let new_fwd = (vt * fx1 + vb * fb1).max(0.0);
         let mut new_lat = vt * sx1 + vb * sb1;
 
-        let grip: f32 = if hb { 0.96 } else { 0.90 };
+        let grip: f32 = if hb { 0.955 } else { 0.895 };
         new_lat *= grip.powf(dt * 60.0);
 
-        // Keep forward speed responsive to throttle/boost while respecting real cornering loss
         let blended_fwd = fwd_spd * 0.72 + new_fwd * 0.28;
         let out_vt = (fx1 * blended_fwd + sx1 * new_lat).max(0.0);
         let mut out_vb = fb1 * blended_fwd + sb1 * new_lat;
@@ -478,9 +550,9 @@ pub extern "C" fn step_player_physics(
         }
 
         lateral += out_vb * dt;
-        lat_slip = new_lat.clamp(-45.0, 45.0);
+        lat_slip = new_lat.clamp(-42.0, 42.0);
 
-        // 7) Smooth guardrail collision (NO pinball bounce — aligns smoothly along rail while scrubbing speed)
+        // --- 4) ZERO-BOUNCE GUARDRAIL CONTACT (ONLY SCRUBS SPEED GENTLY, NEVER BOUNCES!) ---
         let wall_sign = if lateral >= 0.0 { 1.0 } else { -1.0 };
         if has_barrier != 0 {
             if lateral.abs() >= margin {
@@ -490,26 +562,21 @@ pub extern "C" fn step_player_physics(
                     0.0
                 };
                 lateral = wall_sign * margin;
-                if impact_vel > 5.0 {
-                    let loss = (0.85 - impact_vel * 0.010).max(0.65);
-                    speed_kmh = (speed_kmh * loss).max(95.0);
-                    boost_timer *= 0.25;
-                    // Align nose gently along the rail instead of bouncing across the track
-                    if (car_h >= 0.0) == (wall_sign >= 0.0) {
-                        car_h *= 0.12;
-                    }
-                    lat_slip = -wall_sign * 1.0;
+                // Strictly zero outward heading & outward slip — ZERO rebound!
+                if (car_h >= 0.0) == (wall_sign >= 0.0) {
+                    car_h = 0.0;
+                }
+                if (lat_slip >= 0.0) == (wall_sign >= 0.0) {
+                    lat_slip = 0.0;
+                }
+                if impact_vel > 5.5 {
+                    speed_kmh = (speed_kmh * 0.94).max(115.0);
+                    boost_timer *= 0.65;
                     drift_dir = 0.0;
                     drift_charge = 0.0;
                     events |= 1;
                 } else {
-                    if (car_h >= 0.0) == (wall_sign >= 0.0) {
-                        car_h *= 0.25;
-                    }
-                    if (lat_slip >= 0.0) == (wall_sign >= 0.0) {
-                        lat_slip *= 0.2;
-                    }
-                    speed_kmh = (speed_kmh - 210.0 * dt).max(95.0);
+                    speed_kmh = (speed_kmh - 120.0 * dt).max(115.0);
                     events |= 2;
                 }
             }
@@ -520,10 +587,10 @@ pub extern "C" fn step_player_physics(
             events |= 4;
         }
 
-        // Visual orientation: nose points along true car_h; Camión-de-Nieve style body roll & pitch!
+        // Visual orientation: nose points along car_h + smooth body roll & pitch
         let acc = (speed_kmh - prev_speed_kmh) / dt.max(0.001);
         let t_yaw = -car_h;
-        let t_roll = (-yaw * fwd_spd * 0.0032 + lat_slip * 0.006).clamp(-0.20, 0.20);
+        let t_roll = (-yaw * fwd_spd * 0.0030 + lat_slip * 0.0055).clamp(-0.20, 0.20);
         let t_pitch = (pitch_target + acc * 0.00008).clamp(-0.085, 0.085);
 
         v_roll += (t_roll - v_roll) * (1.0 - (-9.5 * dt).exp());
